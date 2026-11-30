@@ -12,6 +12,7 @@
 - [2026-11-12] 决策 | 包可见性 public 由用户在网页端操作（PAT 无 Packages 写权限，API PATCH 一律 404）。
 
 ## 环境坑
+- [2026-11-30] 环境坑 | /secrets/github 不是裸 token，是 git credential-store 格式（https://user:TOKEN@github.com）；调 API 前要先 sed 提取 TOKEN，直接 Bearer 整个文件会 401。
 
 - [2026-11-12] 环境坑 | git push 走代理 http://192.168.0.2:7800 必须加 `-c http.version=HTTP/1.1 -c http.postBuffer=524288000`，否则 Connection reset by peer。
 - [2026-11-12] 环境坑 | ENV TZ 必须放 RUN 之前：musl 下 TZ 为空 date 退回 UTC；自检以 date +%Z = CST 收尾把关。
@@ -22,7 +23,7 @@
 
 ## 结论
 
-- [2026-11-23] 结论 | 已构建推送：2.2.7 / 2.3.0 / 2.3.2（run 44313917279）/ 2.4.0（run 45178721807，digest 86a4bd87，353 MiB）；latest 随最新构建移动。构建成功=18 项自检全过（构建期门禁），验证版本不必拉日志：ghcr blobs 里 OCI LABEL `image.version` 即 ground truth。每次 opencode 换代 apk 层重跑、组件随之刷新（压缩体积 342→343→353 MiB 可佐证）。
+- [2026-11-30] 结论 | 已构建推送：2.2.7 / 2.3.0 / 2.3.2 / 2.4.0 / 2.4.3（run 46422777864，digest dc42e043，353 MiB）；latest 随最新构建移动，中间小版本（2.4.1/2.4.2）跳过不追。构建成功=18 项自检全过（构建期门禁），验证版本不必拉日志：ghcr blobs 里 OCI LABEL `image.version` 即 ground truth。每次 opencode 换代 apk 层重跑、组件随之刷新。
 - [2026-11-12] 结论 | 镜像含 36 个 apk 包（层1 基础+GNU 29 / 层2 node+python 4 / 层3 编译链 3）；未压缩约 780 MiB，pull 传输实测 342 MiB（9 层压缩）。
 - [2026-11-12] 结论 | 默认镜像可直接编译 C++（g++ 15.2 + musl-dev + libstdc++-dev 自动带入，实测 C++23/OpenMP/-static/make/Python 扩展全过）；cmake/gdb/autoconf 未装属按需项。
 - [2026-11-12] 结论 | ghcr 匿名拉取验证：token 端点取匿名 token 后 GET /v2/xuyongroger/opencode-full/manifests/latest 返回 200 = public 生效。
