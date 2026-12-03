@@ -23,7 +23,7 @@
 
 ## 结论
 
-- [2026-11-30] 结论 | 已构建推送：2.2.7 / 2.3.0 / 2.3.2 / 2.4.0 / 2.4.3（run 46422777864，digest dc42e043，353 MiB）；latest 随最新构建移动，中间小版本（2.4.1/2.4.2）跳过不追。构建成功=18 项自检全过（构建期门禁），验证版本不必拉日志：ghcr blobs 里 OCI LABEL `image.version` 即 ground truth。每次 opencode 换代 apk 层重跑、组件随之刷新。
+- [2026-12-03] 结论 | 已构建推送：2.2.7 / 2.3.x / 2.4.0 / 2.4.3 / 2.4.4（run 47097523417，digest 26470982，353 MiB）；latest 随最新构建移动，中间小版本跳过不追。构建成功=18 项自检全过（构建期门禁），验证版本不必拉日志：ghcr blobs 里 OCI LABEL `image.version` 即 ground truth。每次 opencode 换代 apk 层重跑、组件随之刷新。
 - [2026-11-12] 结论 | 镜像含 36 个 apk 包（层1 基础+GNU 29 / 层2 node+python 4 / 层3 编译链 3）；未压缩约 780 MiB，pull 传输实测 342 MiB（9 层压缩）。
 - [2026-11-12] 结论 | 默认镜像可直接编译 C++（g++ 15.2 + musl-dev + libstdc++-dev 自动带入，实测 C++23/OpenMP/-static/make/Python 扩展全过）；cmake/gdb/autoconf 未装属按需项。
 - [2026-11-12] 结论 | ghcr 匿名拉取验证：token 端点取匿名 token 后 GET /v2/xuyongroger/opencode-full/manifests/latest 返回 200 = public 生效。
