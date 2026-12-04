@@ -168,6 +168,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # core 的 Ripgrep/search 测试会先 which rg（系统 PATH 优先）；GitHub runner 没预装 rg，
+          # 测试内网络又被供应商守卫拦截，必须预先提供上游同版本 ripgrep（pinned 15.2.0，musl
+          # 静态构建在 glibc runner 可直接运行）
+          if ! command -v rg >/dev/null 2>&1; then
+            curl -fsSL https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /tmp
+            sudo install /tmp/ripgrep-15.2.0-x86_64-unknown-linux-musl/rg /usr/local/bin/rg
+          fi
+          rg --version | head -1
           # 只跑补丁受影响包的单测（core 文件系统 / server mkdir handler / app picker），
           # 命令与上游 check-test workflow 同款（turbo test，按包各自的 test 脚本）
           GITHUB_ACTIONS=false bun turbo test --concurrency=3 \
