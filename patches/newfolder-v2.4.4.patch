@@ -1,5 +1,5 @@
 diff --git a/packages/app/e2e/regression/directory-picker.spec.ts b/packages/app/e2e/regression/directory-picker.spec.ts
-index 44d2882..c3f8a04 100644
+index 44d2882e..c3f8a040 100644
 --- a/packages/app/e2e/regression/directory-picker.spec.ts
 +++ b/packages/app/e2e/regression/directory-picker.spec.ts
 @@ -8,7 +8,7 @@ test.use({ viewport: { width: 1440, height: 900 } })
@@ -63,7 +63,7 @@ index 44d2882..c3f8a04 100644
    let failures = 0
  
 diff --git a/packages/app/e2e/utils/mock-api.ts b/packages/app/e2e/utils/mock-api.ts
-index f0effaf..ab76473 100644
+index f0effaf4..ab76473b 100644
 --- a/packages/app/e2e/utils/mock-api.ts
 +++ b/packages/app/e2e/utils/mock-api.ts
 @@ -329,6 +329,13 @@ const Group = HttpApiGroup.make("mock")
@@ -81,7 +81,7 @@ index f0effaf..ab76473 100644
    .add(HttpApiEndpoint.delete("fsUnwatch", "/api/experimental/fs/watch", { success: NoContent }))
    .add(HttpApiEndpoint.get("shell", "/api/shell", { success: Json }))
 diff --git a/packages/app/e2e/utils/mock-server.ts b/packages/app/e2e/utils/mock-server.ts
-index 07f30b0..0892b0d 100644
+index 07f30b0a..0892b0df 100644
 --- a/packages/app/e2e/utils/mock-server.ts
 +++ b/packages/app/e2e/utils/mock-server.ts
 @@ -69,6 +69,9 @@ export interface MockServerConfig {
@@ -115,7 +115,7 @@ index 07f30b0..0892b0d 100644
            Effect.sync(() => ({
              location: location(config, requestDirectory(config, ctx.request)),
 diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
-index 04eb3fc..5fa670f 100644
+index 04eb3fc7..5fa670f0 100644
 --- a/packages/app/src/runtime/i18n/en.ts
 +++ b/packages/app/src/runtime/i18n/en.ts
 @@ -520,6 +520,12 @@ export const dict = {
@@ -131,8 +131,42 @@ index 04eb3fc..5fa670f 100644
  
    "dialog.server.add.title": "Add server",
    "dialog.server.add.url": "Server address",
+diff --git a/packages/app/src/runtime/i18n/zh.ts b/packages/app/src/runtime/i18n/zh.ts
+index c567a20e..75389cd7 100644
+--- a/packages/app/src/runtime/i18n/zh.ts
++++ b/packages/app/src/runtime/i18n/zh.ts
+@@ -268,6 +268,12 @@ export const dict = {
+   "dialog.directory.action.selectFile": "选择文件",
+   "dialog.directory.action.selectFolder": "选择文件夹",
+   "dialog.directory.readError": "无法读取此文件夹",
++  "dialog.directory.newFolder": "新建文件夹",
++  "dialog.directory.newFolder.placeholder": "文件夹名称或路径",
++  "dialog.directory.newFolder.create": "创建",
++  "dialog.directory.newFolder.creating": "创建中…",
++  "dialog.directory.newFolder.invalid": "请输入文件夹名称或绝对路径。",
++  "dialog.directory.newFolder.failed": "无法创建文件夹。",
+ 
+   "dialog.server.add.title": "添加服务器",
+   "dialog.server.add.url": "服务器 URL",
+diff --git a/packages/app/src/runtime/i18n/zht.ts b/packages/app/src/runtime/i18n/zht.ts
+index 2c04b5f8..8e979ec2 100644
+--- a/packages/app/src/runtime/i18n/zht.ts
++++ b/packages/app/src/runtime/i18n/zht.ts
+@@ -253,6 +253,12 @@ export const dict = {
+   "dialog.directory.action.selectFile": "選擇檔案",
+   "dialog.directory.action.selectFolder": "選擇資料夾",
+   "dialog.directory.readError": "無法讀取此資料夾",
++  "dialog.directory.newFolder": "新建資料夾",
++  "dialog.directory.newFolder.placeholder": "資料夾名稱或路徑",
++  "dialog.directory.newFolder.create": "建立",
++  "dialog.directory.newFolder.creating": "建立中…",
++  "dialog.directory.newFolder.invalid": "請輸入資料夾名稱或絕對路徑。",
++  "dialog.directory.newFolder.failed": "無法建立資料夾。",
+ 
+   "dialog.server.add.title": "新增伺服器",
+   "dialog.server.add.url": "伺服器 URL",
 diff --git a/packages/app/src/workspaces/selection/dialog.css b/packages/app/src/workspaces/selection/dialog.css
-index 82e2e40..aad3c8d 100644
+index 82e2e40e..aad3c8dd 100644
 --- a/packages/app/src/workspaces/selection/dialog.css
 +++ b/packages/app/src/workspaces/selection/dialog.css
 @@ -127,6 +127,32 @@
@@ -169,7 +203,7 @@ index 82e2e40..aad3c8d 100644
    display: flex;
    min-width: 0;
 diff --git a/packages/app/src/workspaces/selection/dialog.tsx b/packages/app/src/workspaces/selection/dialog.tsx
-index 2477a3f..b598903 100644
+index 2477a3f9..b598903e 100644
 --- a/packages/app/src/workspaces/selection/dialog.tsx
 +++ b/packages/app/src/workspaces/selection/dialog.tsx
 @@ -38,6 +38,7 @@ import {
@@ -321,7 +355,7 @@ index 2477a3f..b598903 100644
              class="directory-picker-browser"
              ref={container}
 diff --git a/packages/app/src/workspaces/selection/domain.test.ts b/packages/app/src/workspaces/selection/domain.test.ts
-index e3084f5..5444b71 100644
+index e3084f5d..5444b71a 100644
 --- a/packages/app/src/workspaces/selection/domain.test.ts
 +++ b/packages/app/src/workspaces/selection/domain.test.ts
 @@ -16,6 +16,8 @@ import {
@@ -372,7 +406,7 @@ index e3084f5..5444b71 100644
 +  expect(pickerFolderPath(parent, value, home)).toBe(expected)
 +})
 diff --git a/packages/app/src/workspaces/selection/domain.ts b/packages/app/src/workspaces/selection/domain.ts
-index 305e9e5..52f2615 100644
+index 305e9e56..52f26153 100644
 --- a/packages/app/src/workspaces/selection/domain.ts
 +++ b/packages/app/src/workspaces/selection/domain.ts
 @@ -68,6 +68,32 @@ export function pickerFileSearchQuery(root: string, input: string, home: string)
@@ -409,7 +443,7 @@ index 305e9e5..52f2615 100644
    const value = normalizePickerDrive(input).replace(/^~(?=\/|$)/, normalizePickerDrive(home))
  
 diff --git a/packages/core/src/filesystem.ts b/packages/core/src/filesystem.ts
-index 68341ed..3dbe15f 100644
+index 68341ed0..3dbe15f7 100644
 --- a/packages/core/src/filesystem.ts
 +++ b/packages/core/src/filesystem.ts
 @@ -1,6 +1,6 @@
@@ -464,7 +498,7 @@ index 68341ed..3dbe15f 100644
          if (unavailable) return yield* new UnavailableError({ message: UNAVAILABLE_MESSAGE })
          if (input.path.includes("\u0000")) return yield* new NotFoundError({ path: input.path })
 diff --git a/packages/protocol/openapi.json b/packages/protocol/openapi.json
-index 675db66..86b61d3 100644
+index 675db668..86b61d39 100644
 --- a/packages/protocol/openapi.json
 +++ b/packages/protocol/openapi.json
 @@ -9951,6 +9951,103 @@
@@ -589,7 +623,7 @@ index 675db66..86b61d3 100644
          "type": "object",
          "properties": {
 diff --git a/packages/protocol/src/groups/fs.ts b/packages/protocol/src/groups/fs.ts
-index 17882f8..aa2b7ea 100644
+index 17882f80..aa2b7ea4 100644
 --- a/packages/protocol/src/groups/fs.ts
 +++ b/packages/protocol/src/groups/fs.ts
 @@ -3,7 +3,7 @@ import { Location } from "@opencode/schema/location"
@@ -639,7 +673,7 @@ index 17882f8..aa2b7ea 100644
      HttpApiEndpoint.post("fs.watch", "/api/experimental/fs/watch", {
        query: LocationQuery,
 diff --git a/packages/schema/src/filesystem.ts b/packages/schema/src/filesystem.ts
-index cb13d78..5eafd13 100644
+index cb13d78d..5eafd133 100644
 --- a/packages/schema/src/filesystem.ts
 +++ b/packages/schema/src/filesystem.ts
 @@ -46,3 +46,8 @@ export interface Write extends Schema.Schema.Type<typeof Write> {}
@@ -652,7 +686,7 @@ index cb13d78..5eafd13 100644
 +  path: AbsolutePath,
 +}).annotate({ identifier: "FileSystem.Mkdir" })
 diff --git a/packages/server/src/handlers/fs.ts b/packages/server/src/handlers/fs.ts
-index 8d972de..85fb9a6 100644
+index 8d972de4..85fb9a66 100644
 --- a/packages/server/src/handlers/fs.ts
 +++ b/packages/server/src/handlers/fs.ts
 @@ -3,7 +3,7 @@ import { FileSystem } from "@opencode/core/filesystem"
@@ -687,7 +721,7 @@ index 8d972de..85fb9a6 100644
          Effect.gen(function* () {
            const environment = yield* Environment.Service
 diff --git a/packages/server/test/fs.test.ts b/packages/server/test/fs.test.ts
-index 1c7da65..fc8b199 100644
+index 1c7da651..fc8b1992 100644
 --- a/packages/server/test/fs.test.ts
 +++ b/packages/server/test/fs.test.ts
 @@ -6,6 +6,51 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"

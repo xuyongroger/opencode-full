@@ -99,10 +99,11 @@ docker run -d --name opencode \
   服务端新增 `POST /api/experimental/fs/mkdir`（自动创建缺失父级，风格对齐 `fs.write`）；
   新建后直接进入该目录并预选 "Select folder"。
 - **补丁文件**：`patches/newfolder-v<X.Y.Z>.patch`，按上游版本命名——当前仅适配 **v2.4.4**
-  （14 个文件，其中 `packages/core/src/filesystem.ts` 的两处上游冲突已手工解决：保留上游 `write`
+  （16 个文件，其中 `packages/core/src/filesystem.ts` 的两处上游冲突已手工解决：保留上游 `write`
   新签名 + `baseLayer` 新实现，mkdir 声明/实现插回原位置）。PR 原 diff 里的 4 个 `packages/client`
   生成文件**不进补丁**（PR 时代生成的产物与本版生成器输出不一致），由 CI 打补丁后运行
   `packages/client` 的 `bun run generate` 现算，并由 `check:generated` 门禁校验一致性。
+  上游 PR 只加了英文词条，补丁额外自补 `zh.ts`/`zht.ts` 简繁中文各 6 条（"新建文件夹"系列）。
 - **构建路径**：workflow 勾选 `newfolder`（默认开）时：检出上游 tag → `git apply` 补丁（必须干净应用，
   冲突即失败）→ `bun install` + models 快照 + client 生成 → 补丁测试（`core/server/app` 上游单测、
   `protocol`/`client` 生成一致性校验、受影响 6 包 `typecheck`）→ 编译 `linux-x64 baseline-musl`
@@ -123,9 +124,11 @@ docker run -d --name opencode \
    现算（上一代生成物强行三方合并会得到非规范化结果，被 `check:generated` 拒绝）；
 2. 手工解决 `packages/core/src/filesystem.ts` 冲突：Interface 处保留上游 `write` 行 + 并入 PR 的
    `mkdir` 声明；`baseLayer` 处整段保留上游新实现、把 `mkdir` 实现块插回 `find` 与 `read` 之间；
-3. 用「新版本文件 → 合并结果」的 diff 生成干净补丁（可先在临时 git 仓库里 commit 旧文件、覆盖新文件再
+3. 补回自补词条：上游 PR 只改 `en.ts`，需在新版本 `zh.ts`/`zht.ts` 的 `dialog.directory.readError`
+   行后各插回 6 条 newFolder 词条（参考现补丁内 `i18n/zh.ts`/`zht.ts` 两段，或上一版补丁）；
+4. 用「新版本文件 → 合并结果」的 diff 生成干净补丁（可先在临时 git 仓库里 commit 旧文件、覆盖新文件再
    `git diff --cached`），并 `git apply --check` 验证；
-4. 存为 `patches/newfolder-v<X.Y.Z>.patch`，提交推送，触发 workflow。
+5. 存为 `patches/newfolder-v<X.Y.Z>.patch`，提交推送，触发 workflow。
 
 ## 维护
 
