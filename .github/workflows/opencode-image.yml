@@ -4,6 +4,12 @@ name: build-opencode-full-image
 # （git / bash / curl / tzdata / node / npm / python）的镜像并推到 GHCR。
 # 版本没变化就跳过，不浪费 Actions 分钟。
 #
+# 功能补丁（默认开启）：勾选 newfolder 时，云端会检出上游对应 tag 源码、应用
+# patches/newfolder-v<X.Y.Z>.patch（目录选择器「新建文件夹」，改编自 PR #66991），
+# 用上游自身构建流程编译 linux-x64 musl 二进制，覆盖官方镜像内的二进制。
+# 补丁按版本命名：上游一换代就需要针对新版本重新生成补丁（生成流程见 README），
+# 没有匹配补丁时构建会报错并给出提示，也可以取消勾选先构建纯补全镜像。
+#
 # 目标架构：仅 linux/amd64（x86_64），不构建 arm64，因此无需 QEMU。
 #
 # ⚠️ 当前是「手动模式」：schedule 已被注释掉，push 代码不会触发构建（本 workflow
@@ -21,6 +27,10 @@ on:
         description: "目标 tag 已存在时仍强制重建覆盖"
         type: boolean
         default: false
+      newfolder:
+        description: "应用「新建文件夹」功能补丁（需存在 patches/newfolder-v<版本>.patch）"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -39,7 +49,7 @@ jobs:
   build:
     name: build & push opencode-full
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
@@ -100,6 +110,92 @@ jobs:
           echo "image=${image}" >> "$GITHUB_OUTPUT"
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
+      # ---------- 功能构建：上游源码 + 补丁 + 编译（newfolder 勾选时执行） ----------
+
+      - name: 检出上游源码（功能构建）
+        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        uses: actions/checkout@v4
+        with:
+          repository: anomalyco/opencode
+          ref: v${{ steps.ver.outputs.version }}
+          path: upstream
+          persist-credentials: false
+
+      - name: 应用新建文件夹补丁
+        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          patch="patches/newfolder-v${V}.patch"
+          if [ ! -f "${patch}" ]; then
+            echo "::error::没有匹配 v${V} 的功能补丁（${patch} 不存在）。上游已换代：请按 README「重新生成功能补丁」一节针对 v${V} 重新生成，或取消 newfolder 勾选先构建纯补全镜像"
+            exit 1
+          fi
+          # 干净 tag 检出必须能干净应用；任何冲突都直接失败，绝不静默丢功能
+          git -C upstream apply -v "${GITHUB_WORKSPACE}/${patch}"
+          # 基础 sanity：确认关键改动落位
+          grep -q 'experimental/fs/mkdir' upstream/packages/protocol/openapi.json
+          grep -q 'FileSystem.mkdir' upstream/packages/core/src/filesystem.ts
+
+      - name: 设置 Node
+        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 设置 Bun
+        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"   # 上游 package.json 的 packageManager 钉版
+
+      - name: 安装依赖与 models 快照
+        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        working-directory: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}   # 提升 Bun release 元数据请求限额
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          # CLI 会内嵌一份 models.dev 目录快照（与上游 release 构建同源）
+          bun packages/core/script/update-models-snapshot.ts .cache/models-catalog/api.json
+
+      - name: 构建 opencode 二进制（linux-x64 baseline-musl）
+        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        env:
+          V: ${{ steps.ver.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          # 只编译需要的单目标（官方镜像就是 musl 目标），省掉上游全目标构建的大部分时间
+          OPENCODE_TARGET: linux-x64-baseline-musl
+          OPENCODE_VERSION: ${{ steps.ver.outputs.version }}
+          OPENCODE_CHANNEL: latest
+          BUN_COMPILE_RELEASE: bun-v1.4.4
+          OPENCODE_MODELS_SNAPSHOT: ${{ github.workspace }}/upstream/.cache/models-catalog/api.json
+          OPENCODE_RELEASE_NOTES: ""
+        run: |
+          set -euo pipefail
+          cd upstream/packages/cli
+          bun run build
+          rm -rf dist/.bun
+          # 单目标构建应且只应产出一个 bin/opencode
+          bin=$(find dist -type f -name opencode)
+          if [ "$(printf '%s\n' "${bin}" | grep -c .)" != "1" ]; then
+            echo "::error::构建产物异常，期望恰好 1 个 bin/opencode，实际：${bin}"
+            exit 1
+          fi
+          echo "产物: ${bin}（$(du -h "${bin}" | cut -f1)）"
+          v_out=$("${bin}" --version)
+          echo "自编译二进制 --version: ${v_out}"
+          case "${v_out}" in
+            *"${V}") ;;
+            *) echo "::error::二进制版本 ${v_out} 与目标 ${V} 不符"; exit 1 ;;
+          esac
+          # 放入 docker 构建上下文，供 Dockerfile 的 overlay 层覆盖官方二进制
+          install -m 0755 "${bin}" "${GITHUB_WORKSPACE}/docker/opencode.binary"
+
+      # ---------- 镜像构建与推送 ----------
+
       - name: 设置 Buildx
         if: steps.ver.outputs.skip != 'true'
         uses: docker/setup-buildx-action@v3
@@ -150,14 +246,34 @@ jobs:
              echo "date     : $(date)";
              [ "$(date +%Z)" = "CST" ]'
 
+      - name: 功能补丁自检（新建文件夹）
+        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        env:
+          IMAGE: ${{ steps.ver.outputs.image }}
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          # 编译后的 bun 单文件内嵌全部 JS/静态资源，直接对二进制 grep 验证功能已编入
+          docker run --rm --platform linux/amd64 --entrypoint sh "${IMAGE}:${V}" -c \
+            'set -eu;
+             grep -qa "experimental/fs/mkdir" /usr/local/bin/opencode && echo "服务端 fs/mkdir 端点 ✓";
+             grep -qa "New folder" /usr/local/bin/opencode && echo "前端 New folder 文案 ✓"'
+          v=$(docker run --rm --platform linux/amd64 "${IMAGE}:${V}" --version)
+          echo "镜像内 opencode --version: ${v}"
+          case "${v}" in
+            *"${V}") ;;
+            *) echo "::error::镜像内版本 ${v} 与目标 ${V} 不符"; exit 1 ;;
+          esac
+
       - name: 写入运行摘要
         if: steps.ver.outputs.skip != 'true'
         env:
           IMAGE: ${{ steps.ver.outputs.image }}
           V: ${{ steps.ver.outputs.version }}
+          FEATURE: ${{ inputs.newfolder && '（含「新建文件夹」功能补丁）' || '' }}
         run: |
           {
-            echo "## ${IMAGE}:${V} 已推送"
+            echo "## ${IMAGE}:${V} 已推送${FEATURE}"
             echo ""
             echo '```bash'
             echo "docker pull ${IMAGE}:${V}"

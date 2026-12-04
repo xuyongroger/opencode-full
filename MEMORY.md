@@ -23,6 +23,7 @@
 
 ## 结论
 
+- [2026-12-04] 结论 | PR #66991（目录选择器新建文件夹，draft、与 dev 冲突停滞中）移植 v2.4.4 实测：git merge-file 三方合并（base=2204311e, theirs=1fa9910e, ours=v2.4.4）18 文件 17 个干净，仅 packages/core/src/filesystem.ts 2 处小冲突（Interface 的 write 签名 + baseLayer find/read 区被上游重写，mkdir 插入点重叠）；解法机械：保留上游 UnavailableError 版、插回 mkdir 声明与实现。注意上游惯例 mkdir 也应带 UnavailableError；PR 只改了 en.ts，zh 等词条需自补。评估产物：/tmp/oc-eval（pr66991.diff、merged/ 合并结果）、patches/pr66991.diff（项目内）。若要带此功能必须源码构建（现 Dockerfile 只 apk 叠官方预编译镜像，无源码层可打补丁）。
 - [2026-12-03] 结论 | 已构建推送：2.2.7 / 2.3.x / 2.4.0 / 2.4.3 / 2.4.4（run 47097523417，digest 26470982，353 MiB）；latest 随最新构建移动，中间小版本跳过不追。构建成功=18 项自检全过（构建期门禁），验证版本不必拉日志：ghcr blobs 里 OCI LABEL `image.version` 即 ground truth。每次 opencode 换代 apk 层重跑、组件随之刷新。
 - [2026-11-12] 结论 | 镜像含 36 个 apk 包（层1 基础+GNU 29 / 层2 node+python 4 / 层3 编译链 3）；未压缩约 780 MiB，pull 传输实测 342 MiB（9 层压缩）。
 - [2026-11-12] 结论 | 默认镜像可直接编译 C++（g++ 15.2 + musl-dev + libstdc++-dev 自动带入，实测 C++23/OpenMP/-static/make/Python 扩展全过）；cmake/gdb/autoconf 未装属按需项。

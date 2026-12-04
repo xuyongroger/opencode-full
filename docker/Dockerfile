@@ -68,6 +68,18 @@ RUN if [ "$WITH_TOOLCHAIN" = "1" ]; then \
 RUN ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
     && echo "Asia/Shanghai" > /etc/timezone
 
+# 功能补丁 overlay：workflow 把「打了功能补丁后自编译」的 opencode 二进制放进构建上下文
+# （docker/opencode.binary）时，这里覆盖官方二进制；仓库里的占位空文件 = 不覆盖，
+# 纯补全镜像照常用官方二进制。放在所有 apk 层之后，跨版本构建时 apk 层缓存不失效。
+ARG BINARY_OVERLAY=opencode.binary
+COPY ${BINARY_OVERLAY} /tmp/opencode.binary
+RUN if [ -s /tmp/opencode.binary ]; then \
+      install -m 0755 /tmp/opencode.binary /usr/local/bin/opencode && echo "已覆盖为自编译功能版二进制"; \
+    else \
+      echo "overlay 为空，沿用官方镜像二进制"; \
+    fi; \
+    rm -f /tmp/opencode.binary
+
 # 构建期自检：任何一项没到位就让构建失败，不会推出一个"以为装好了"的镜像
 # hadolint ignore=DL3001,SC2185
 RUN set -eu; \
