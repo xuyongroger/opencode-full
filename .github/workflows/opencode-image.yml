@@ -251,11 +251,21 @@ jobs:
           V: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
-          # 编译后的 bun 单文件内嵌全部 JS/静态资源，直接对二进制 grep 验证功能已编入
+          # 服务端 JS 是明文内嵌可 grep；前端资源打包在压缩 app 归档里无法直接 grep
+          # （前一版在此 grep "New folder" 必然失败），改为运行时实测：Alpine 容器内
+          # 起 serve，POST fs/mkdir 建一个带缺失父级的深层路径，端到端验证补丁功能。
           docker run --rm --platform linux/amd64 --entrypoint sh "${IMAGE}:${V}" -c \
-            'set -eu;
-             grep -qa "experimental/fs/mkdir" /usr/local/bin/opencode && echo "服务端 fs/mkdir 端点 ✓";
-             grep -qa "New folder" /usr/local/bin/opencode && echo "前端 New folder 文案 ✓"'
+            'set -eu
+             grep -qa "experimental/fs/mkdir" /usr/local/bin/opencode && echo "二进制含 fs/mkdir 端点 ✓"
+             opencode serve --hostname 127.0.0.1 --port 4096 >/tmp/serve.log 2>&1 &
+             i=0
+             until curl -sf -o /tmp/mkdir-resp -X POST "http://127.0.0.1:4096/api/experimental/fs/mkdir?path=/tmp/oc-selftest/deep/newfolder"; do
+               i=$((i+1))
+               if [ "$i" -ge 60 ]; then echo "serve 启动或 mkdir 调用失败："; cat /tmp/serve.log; exit 1; fi
+               sleep 1
+             done
+             echo "POST fs/mkdir 响应: $(cat /tmp/mkdir-resp)"
+             [ -d /tmp/oc-selftest/deep/newfolder ] && echo "serve 实测：递归新目录已创建 ✓"'
           v=$(docker run --rm --platform linux/amd64 "${IMAGE}:${V}" --version)
           echo "镜像内 opencode --version: ${v}"
           case "${v}" in
