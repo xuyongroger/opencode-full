@@ -8,8 +8,8 @@
 
 | 项 | 值 |
 | --- | --- |
-| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.4.4` / `:latest`（同一镜像） |
-| digest | `sha256:26470982dd0e0ec6d58acd265dbcfa1da6ca09b1cfc410aae26f0029f109547c` |
+| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.4.4` / `:latest`（同一镜像，含「新建文件夹」功能补丁） |
+| digest | `sha256:c7eb697c2666ac2c92674c1428f4fa679d3ede06ea4ea6d6ed75f1291a2e4730` |
 | 基础镜像 | `ghcr.io/anomalyco/opencode:<上游版本>`，继承其 `ENTRYPOINT ["opencode"]` |
 | 包可见性 | public，无需 `docker login` 即可拉取 |
 | 构建 | 手动触发 workflow（版本留空=跟随上游最新正式版；schedule 已注释，未开每日自动） |
