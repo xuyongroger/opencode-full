@@ -99,12 +99,16 @@ docker run -d --name opencode \
   服务端新增 `POST /api/experimental/fs/mkdir`（自动创建缺失父级，风格对齐 `fs.write`）；
   新建后直接进入该目录并预选 "Select folder"。
 - **补丁文件**：`patches/newfolder-v<X.Y.Z>.patch`，按上游版本命名——当前仅适配 **v2.4.4**
-  （18 个文件，其中 `packages/core/src/filesystem.ts` 的两处上游冲突已手工解决：保留上游 `write`
-  新签名 + `baseLayer` 新实现，mkdir 声明/实现插回原位置）。
+  （14 个文件，其中 `packages/core/src/filesystem.ts` 的两处上游冲突已手工解决：保留上游 `write`
+  新签名 + `baseLayer` 新实现，mkdir 声明/实现插回原位置）。PR 原 diff 里的 4 个 `packages/client`
+  生成文件**不进补丁**（PR 时代生成的产物与本版生成器输出不一致），由 CI 打补丁后运行
+  `packages/client` 的 `bun run generate` 现算，并由 `check:generated` 门禁校验一致性。
 - **构建路径**：workflow 勾选 `newfolder`（默认开）时：检出上游 tag → `git apply` 补丁（必须干净应用，
-  冲突即失败）→ `bun install` + models 快照 → 编译 `linux-x64 baseline-musl` 单目标 → 二进制放入
-  `docker/opencode.binary` → Dockerfile overlay 层覆盖官方二进制。构建完成后对镜像内二进制做功能
-  自检（grep `fs/mkdir` 端点与 "New folder" 文案 + 版本比对），不会静默产出"以为打了补丁"的镜像。
+  冲突即失败）→ `bun install` + models 快照 + client 生成 → 补丁测试（`core/server/app` 上游单测、
+  `protocol`/`client` 生成一致性校验、受影响 6 包 `typecheck`）→ 编译 `linux-x64 baseline-musl`
+  单目标 → 二进制放入 `docker/opencode.binary` → Dockerfile overlay 层覆盖官方二进制。构建完成后对
+  镜像做功能自检（容器内起 `opencode serve`，实际调用 `POST /api/experimental/fs/mkdir` 建带缺失父级
+  的目录 + 版本比对），不会静默产出"以为打了补丁"的镜像。
 - **纯补全镜像**：取消勾选 `newfolder`（或本地直接 `docker build docker/`，占位空文件不触发覆盖）。
 
 ### 重新生成功能补丁（上游换代时）
@@ -112,7 +116,11 @@ docker run -d --name opencode \
 补丁按版本命名，上游出新版本后 workflow 会明确报错提示缺补丁。步骤（以 v2.4.5 为例）：
 
 1. 取上游 tag `vX.Y.Z`、PR head（`1fa9910e`）与 PR 分叉点（`2204311e`）三方对 `patches/pr66991.diff`
-   涉及的 18 个文件逐个 `git merge-file`（ours=新版本, base=分叉点, theirs=PR head）；
+   涉及的文件逐个 `git merge-file`（ours=新版本, base=分叉点, theirs=PR head）。
+   `packages/client` 的 4 个生成文件（`src/effect/api/api.ts`、`src/effect/generated/client.ts`、
+   `src/promise/generated/client.ts`、`src/promise/generated/types.ts`）**不参与合并、不入补丁**——
+   生成物一律以本版生成器为准，CI 会在 `bun install` 后运行 `cd packages/client && bun run generate`
+   现算（上一代生成物强行三方合并会得到非规范化结果，被 `check:generated` 拒绝）；
 2. 手工解决 `packages/core/src/filesystem.ts` 冲突：Interface 处保留上游 `write` 行 + 并入 PR 的
    `mkdir` 声明；`baseLayer` 处整段保留上游新实现、把 `mkdir` 实现块插回 `find` 与 `read` 之间；
 3. 用「新版本文件 → 合并结果」的 diff 生成干净补丁（可先在临时 git 仓库里 commit 旧文件、覆盖新文件再

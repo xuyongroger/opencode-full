@@ -160,6 +160,10 @@ jobs:
           bun install --frozen-lockfile
           # CLI 会内嵌一份 models.dev 目录快照（与上游 release 构建同源）
           bun packages/core/script/update-models-snapshot.ts .cache/models-catalog/api.json
+          # client 的 typed client 是纯生成产物（src/effect/api、generated/，补丁刻意不含，
+          # PR 里的旧生成物与本版生成器输出不一致）：打补丁后按 protocol 源码现生成，
+          # 后续 check:generated 会再校验一遍一致性
+          (cd packages/client && bun run generate)
 
       - name: 补丁测试（上游单测 + 生成文件校验 + 类型检查）
         if: steps.ver.outputs.skip != 'true' && inputs.newfolder
@@ -180,7 +184,8 @@ jobs:
           # 命令与上游 check-test workflow 同款（turbo test，按包各自的 test 脚本）
           GITHUB_ACTIONS=false bun turbo test --concurrency=3 \
             --filter=@opencode/core --filter=@opencode/server --filter=@opencode/app
-          # 补丁含生成文件（client.ts / types.ts / openapi.json）：必须通过上游生成一致性校验
+          # 生成一致性门禁：protocol/openapi.json 来自补丁，client 生成文件上一步刚现生成，
+          # 二者都必须与各自生成器输出逐字节一致
           (cd packages/protocol && bun run check:generated)
           (cd packages/client && bun run check:generated)
           # 类型检查覆盖手工解冲突所在包及其依赖闭包
