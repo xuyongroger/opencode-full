@@ -161,9 +161,11 @@ jobs:
           # CLI 会内嵌一份 models.dev 目录快照（与上游 release 构建同源）
           bun packages/core/script/update-models-snapshot.ts .cache/models-catalog/api.json
           # client 的 typed client 是纯生成产物（src/effect/api、generated/，补丁刻意不含，
-          # PR 里的旧生成物与本版生成器输出不一致）：打补丁后按 protocol 源码现生成，
-          # 后续 check:generated 会再校验一遍一致性
+          # PR 里的旧生成物与本版生成器输出不一致）：打补丁后按 protocol 源码现生成。
+          # check:generated 用「重新生成 vs git 已提交内容」比对，为上游"开发者提交生成物"流程而设，
+          # CI 里生成后必须 git add 暂存模拟已提交，否则该门禁必炸；暂存后它验证生成幂等。
           (cd packages/client && bun run generate)
+          git add -A packages/client
 
       - name: 补丁测试（上游单测 + 生成文件校验 + 类型检查）
         if: steps.ver.outputs.skip != 'true' && inputs.newfolder
