@@ -161,6 +161,25 @@ jobs:
           # CLI 会内嵌一份 models.dev 目录快照（与上游 release 构建同源）
           bun packages/core/script/update-models-snapshot.ts .cache/models-catalog/api.json
 
+      - name: 补丁测试（上游单测 + 生成文件校验 + 类型检查）
+        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        working-directory: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # 只跑补丁受影响包的单测（core 文件系统 / server mkdir handler / app picker），
+          # 命令与上游 check-test workflow 同款（turbo test，按包各自的 test 脚本）
+          GITHUB_ACTIONS=false bun turbo test --concurrency=3 \
+            --filter=@opencode/core --filter=@opencode/server --filter=@opencode/app
+          # 补丁含生成文件（client.ts / types.ts / openapi.json）：必须通过上游生成一致性校验
+          (cd packages/protocol && bun run check:generated)
+          (cd packages/client && bun run check:generated)
+          # 类型检查覆盖手工解冲突所在包及其依赖闭包
+          bun turbo typecheck --concurrency=3 \
+            --filter=@opencode/core --filter=@opencode/server --filter=@opencode/app \
+            --filter=@opencode/protocol --filter=@opencode/schema --filter=@opencode/client
+
       - name: 构建 opencode 二进制（linux-x64 baseline-musl）
         if: steps.ver.outputs.skip != 'true' && inputs.newfolder
         env:
