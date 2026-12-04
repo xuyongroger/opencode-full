@@ -254,12 +254,15 @@ jobs:
           # 服务端 JS 是明文内嵌可 grep；前端资源打包在压缩 app 归档里无法直接 grep
           # （前一版在此 grep "New folder" 必然失败），改为运行时实测：Alpine 容器内
           # 起 serve，POST fs/mkdir 建一个带缺失父级的深层路径，端到端验证补丁功能。
-          docker run --rm --platform linux/amd64 --entrypoint sh "${IMAGE}:${V}" -c \
+          # serve 没设 OPENCODE_PASSWORD 时会随机生成密码、未鉴权请求一律 401，
+          # 所以显式指定后用 Basic auth（用户名固定 opencode）调用。
+          docker run --rm --platform linux/amd64 \
+            -e OPENCODE_PASSWORD=selftest-pass --entrypoint sh "${IMAGE}:${V}" -c \
             'set -eu
              grep -qa "experimental/fs/mkdir" /usr/local/bin/opencode && echo "二进制含 fs/mkdir 端点 ✓"
              opencode serve --hostname 127.0.0.1 --port 4096 >/tmp/serve.log 2>&1 &
              i=0
-             until curl -sf -o /tmp/mkdir-resp -X POST "http://127.0.0.1:4096/api/experimental/fs/mkdir?path=/tmp/oc-selftest/deep/newfolder"; do
+             until curl -sf -u "opencode:${OPENCODE_PASSWORD}" -o /tmp/mkdir-resp -X POST "http://127.0.0.1:4096/api/experimental/fs/mkdir?path=/tmp/oc-selftest/deep/newfolder"; do
                i=$((i+1))
                if [ "$i" -ge 60 ]; then echo "serve 启动或 mkdir 调用失败："; cat /tmp/serve.log; exit 1; fi
                sleep 1
