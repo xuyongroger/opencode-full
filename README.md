@@ -128,6 +128,10 @@ docker run -d --name opencode \
 - 版本探测**不能用** `/releases/latest`（上游 latest 标记停在旧版且混有
   `process-daemon-*`/`vscode-*` 产品线），workflow 已改为「release 列表 → 过滤 `vX.Y.Z` → `sort -V` 取最大」。
 - 每日 `schedule` 当前**注释关闭**，恢复见 workflow 内注释。
+- **备份工作流（apk-only）**：`.github/workflows/opencode-image-apk-only.yml` 是「功能补丁合入」
+  改造前的原始工作流（纯 apk 补全、无源码构建），可独立手动触发。**上游把「新建文件夹」等功能
+  正式并入官方镜像后**，删除主 workflow 的功能步骤与 `patches/` 回到纯补全路径，或直接把这个
+  文件顶替主 workflow（改回 `name: build-opencode-full-image`）即可退回。
 - 本地改内容：编辑 `docker/Dockerfile` 的 apk 行 → 提 push 不会触发构建 → 手动 Run workflow。
 - 本地构建（需 docker）：
 
@@ -151,4 +155,5 @@ docker run -d --name opencode \
 - [docker/Dockerfile](docker/Dockerfile) —— 镜像定义（36 包 + 自检 + 时区 + 编译链开关 + 二进制 overlay）
 - [docker/README.md](docker/README.md) —— workflow 行为、自检样例、更多坑记录
 - [.github/workflows/opencode-image.yml](.github/workflows/opencode-image.yml) —— 云端构建流水线
+- [.github/workflows/opencode-image-apk-only.yml](.github/workflows/opencode-image-apk-only.yml) —— 备份：纯 apk 补全的原始流水线（上游并入功能后的退回路径）
 - [patches/](patches/) —— 功能补丁（`newfolder-v<版本>.patch`）与上游原始 PR diff
