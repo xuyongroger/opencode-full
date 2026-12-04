@@ -185,12 +185,10 @@ jobs:
             exit 1
           fi
           echo "产物: ${bin}（$(du -h "${bin}" | cut -f1)）"
-          v_out=$("${bin}" --version)
-          echo "自编译二进制 --version: ${v_out}"
-          case "${v_out}" in
-            *"${V}") ;;
-            *) echo "::error::二进制版本 ${v_out} 与目标 ${V} 不符"; exit 1 ;;
-          esac
+          # 注意：musl 二进制在 glibc runner 上无法执行（缺 ld-musl 解释器），上游同样不在
+          # 构建机上跑它。版本与功能门禁放在「功能补丁自检」步骤，于 Alpine 容器内真实执行。
+          # 静态兜底：从二进制里核对内嵌版本号（bun 单文件内嵌全部 JS 源码字符串）
+          grep -qa "${V}" "${bin}" || { echo "::error::二进制中未找到版本串 ${V}"; exit 1; }
           # 放入 docker 构建上下文，供 Dockerfile 的 overlay 层覆盖官方二进制
           install -m 0755 "${bin}" "${GITHUB_WORKSPACE}/docker/opencode.binary"
 
