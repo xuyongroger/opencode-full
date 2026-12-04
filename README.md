@@ -13,6 +13,7 @@
 | 基础镜像 | `ghcr.io/anomalyco/opencode:<上游版本>`，继承其 `ENTRYPOINT ["opencode"]` |
 | 包可见性 | public，无需 `docker login` 即可拉取 |
 | 构建 | 手动触发 workflow（版本留空=跟随上游最新正式版；schedule 已注释，未开每日自动） |
+| 功能补丁 | 默认合入「新建文件夹」功能（改编自上游 draft PR #66991），见[功能补丁](#功能补丁新建文件夹) |
 
 ## 为什么需要它
 
@@ -88,10 +89,42 @@ docker run -d --name opencode \
 - 编译验证：`g++ -O2 x.cpp && ./a.out` 开箱即用；CMake / autotools / gdb 项目需另装
   `apk add cmake`（58 MiB）/ `autoconf libtool` / `gdb`。
 
+## 功能补丁：新建文件夹
+
+上游 issue #54847 请求在「打开项目」目录选择器里直接新建文件夹（remote/WSL/web 的 in-app picker），
+社区 draft PR [#66991](https://github.com/anomalyco/opencode/pull/66991) 实现了它但停滞在草稿状态
+（无 maintainer 表态、与 dev 有冲突）。本仓库把它移植后随镜像构建：
+
+- **功能内容**：picker 里新增 "New folder" 输入操作（相对名在当前浏览目录建，`/`、`~`、盘符、UNC 视为绝对路径），
+  服务端新增 `POST /api/experimental/fs/mkdir`（自动创建缺失父级，风格对齐 `fs.write`）；
+  新建后直接进入该目录并预选 "Select folder"。
+- **补丁文件**：`patches/newfolder-v<X.Y.Z>.patch`，按上游版本命名——当前仅适配 **v2.4.4**
+  （18 个文件，其中 `packages/core/src/filesystem.ts` 的两处上游冲突已手工解决：保留上游 `write`
+  新签名 + `baseLayer` 新实现，mkdir 声明/实现插回原位置）。
+- **构建路径**：workflow 勾选 `newfolder`（默认开）时：检出上游 tag → `git apply` 补丁（必须干净应用，
+  冲突即失败）→ `bun install` + models 快照 → 编译 `linux-x64 baseline-musl` 单目标 → 二进制放入
+  `docker/opencode.binary` → Dockerfile overlay 层覆盖官方二进制。构建完成后对镜像内二进制做功能
+  自检（grep `fs/mkdir` 端点与 "New folder" 文案 + 版本比对），不会静默产出"以为打了补丁"的镜像。
+- **纯补全镜像**：取消勾选 `newfolder`（或本地直接 `docker build docker/`，占位空文件不触发覆盖）。
+
+### 重新生成功能补丁（上游换代时）
+
+补丁按版本命名，上游出新版本后 workflow 会明确报错提示缺补丁。步骤（以 v2.4.5 为例）：
+
+1. 取上游 tag `vX.Y.Z`、PR head（`1fa9910e`）与 PR 分叉点（`2204311e`）三方对 `patches/pr66991.diff`
+   涉及的 18 个文件逐个 `git merge-file`（ours=新版本, base=分叉点, theirs=PR head）；
+2. 手工解决 `packages/core/src/filesystem.ts` 冲突：Interface 处保留上游 `write` 行 + 并入 PR 的
+   `mkdir` 声明；`baseLayer` 处整段保留上游新实现、把 `mkdir` 实现块插回 `find` 与 `read` 之间；
+3. 用「新版本文件 → 合并结果」的 diff 生成干净补丁（可先在临时 git 仓库里 commit 旧文件、覆盖新文件再
+   `git diff --cached`），并 `git apply --check` 验证；
+4. 存为 `patches/newfolder-v<X.Y.Z>.patch`，提交推送，触发 workflow。
+
 ## 维护
 
 - **跟随上游新版本**：仓库 Actions → `build-opencode-full-image` → Run workflow（版本留空）。
-  同版本已存在会自动跳过；填版本号可指定；勾选 `rebuild` 强制重建。
+  同版本已存在会自动跳过；填版本号可指定；勾选 `rebuild` 强制重建；`newfolder`（默认勾选）控制是否
+  合入「新建文件夹」功能补丁——上游换代后需先按[重新生成功能补丁](#重新生成功能补丁上游换代时)补一份
+  新版本的补丁，否则功能构建会报"缺补丁"失败（此时可临时取消勾选先出纯补全镜像）。
 - 版本探测**不能用** `/releases/latest`（上游 latest 标记停在旧版且混有
   `process-daemon-*`/`vscode-*` 产品线），workflow 已改为「release 列表 → 过滤 `vX.Y.Z` → `sort -V` 取最大」。
 - 每日 `schedule` 当前**注释关闭**，恢复见 workflow 内注释。
@@ -115,6 +148,7 @@ docker run -d --name opencode \
 
 ## 相关文件
 
-- [docker/Dockerfile](docker/Dockerfile) —— 镜像定义（36 包 + 自检 + 时区 + 编译链开关）
+- [docker/Dockerfile](docker/Dockerfile) —— 镜像定义（36 包 + 自检 + 时区 + 编译链开关 + 二进制 overlay）
 - [docker/README.md](docker/README.md) —— workflow 行为、自检样例、更多坑记录
 - [.github/workflows/opencode-image.yml](.github/workflows/opencode-image.yml) —— 云端构建流水线
+- [patches/](patches/) —— 功能补丁（`newfolder-v<版本>.patch`）与上游原始 PR diff
