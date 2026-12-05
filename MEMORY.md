@@ -23,6 +23,7 @@
 
 ## 结论
 
+- [2026-12-05] 结论 | v2.4.5 同步完成（run 47467302249，digest df701356，615 MiB，latest 已随迁）；上游未并入 newfolder，补丁需继续维护。**补丁前移更优方法（优于 README 配方）**：ours=新版本 tag / base=上一版 / theirs=上一版+旧补丁（先 git apply 生成），一次三方合并自动带上 zh/zht 词条与已解决冲突；v2.4.5 实测 16 文件零冲突，补丁见 patches/newfolder-v2.4.5.patch。
 - [2026-12-04] 结论 | 功能版流水线全绿落地（词条版 run 47264491758，digest fc61e5aa）：workflow `newfolder`（默认开）云端拉上游 tag → git apply patches/newfolder-v<版本>.patch → bun install + client 生成（git add 暂存）→ 补丁测试（core/server/app 单测 0 fail + protocol/client check:generated + 6 包 typecheck）→ bun 编 linux-x64 baseline-musl 单目标 → Dockerfile overlay 覆盖官方二进制 → 容器内起 serve 实测 fs/mkdir。曾验证测试强化版 run 47262093895（digest c7eb697c，与更早无测试版字节一致=可复现构建）。构建命令要点：OPENCODE_TARGET=linux-x64-baseline-musl、OPENCODE_VERSION、OPENCODE_CHANNEL=latest、BUN_COMPILE_RELEASE=bun-v1.4.4、先 update-models-snapshot.ts 生成快照；runner 用 setup-bun 1.4.4 + node 24。apk-only 退回路径见 opencode-image-apk-only.yml。
 - [2026-12-04] 环境坑 | 云端构建三连坑：①musl 二进制在 glibc runner 上不能执行（缺 ld-musl 解释器，--version 冒烟 127），版本门禁必须放 Alpine 容器内；②bun 单文件里前端 JS 压进 app 归档不可 grep（"New folder" 搜不到），只有服务端 JS 明文可 grep，前端功能要运行时实测；③opencode serve 未设 OPENCODE_PASSWORD 会随机生成密码且全部请求 401，鉴权是 Basic auth 用户名固定 "opencode"（OPENCODE_SERVER_PASSWORD 为 legacy 别名）。
 - [2026-12-04] 环境坑 | 跑上游 core 包单测：Ripgrep/search 测试 which rg（系统 PATH 优先），GitHub runner 无 rg 且测试内网络被上游供应商守卫拦截 → 必须预装 pinned ripgrep 15.2.0（musl 构建可在 glibc runner 跑）。上游测试主体很稳：v2.4.4+补丁 8024 pass / 0 fail（补装 rg 后）。

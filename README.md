@@ -1,6 +1,6 @@
 # opencode-full
 
-对官方 `ghcr.io/anomalyco/opencode` 镜像的补全封装：**同一个 opencode 二进制**（当前 v2.4.4），
+对官方 `ghcr.io/anomalyco/opencode` 镜像的补全封装：**同一个 opencode 二进制**（当前 v2.4.5），
 但补齐了它运行所需的工具链，让 snapshot(undo/redo)、git 集成、`npm`/`npx` 类 MCP、Python、
 编译 C/C++ 等能力在容器里真正可用。
 
@@ -8,8 +8,8 @@
 
 | 项 | 值 |
 | --- | --- |
-| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.4.4` / `:latest`（同一镜像，含「新建文件夹」功能补丁） |
-| digest | `sha256:fc61e5aaaf9048ce1dffad4512172d748b0091328a7264f5cf2ac90f38e69fd7` |
+| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.4.5` / `:latest`（同一镜像，含「新建文件夹」功能补丁） |
+| digest | `sha256:df7013567bd3a0b8060f1da56a88cdde4c6b8cd814ea9febb5aa9f08257b52b7` |
 | 基础镜像 | `ghcr.io/anomalyco/opencode:<上游版本>`，继承其 `ENTRYPOINT ["opencode"]` |
 | 包可见性 | public，无需 `docker login` 即可拉取 |
 | 构建 | 手动触发 workflow（版本留空=跟随上游最新正式版；schedule 已注释，未开每日自动） |
