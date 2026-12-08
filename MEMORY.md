@@ -10,6 +10,8 @@
 - [2026-11-12] 决策 | 版本探测不能用 /releases/latest（上游 latest 标记停在 1.19.x，且混有 process-daemon-*/vscode-* release），必须用 releases 列表 → 排除 draft/prerelease → grep 'vX.Y.Z' → sort -V 取最大。
 - [2026-11-12] 决策 | 编译链 make g++ python3-dev 默认启用（ARG WITH_TOOLCHAIN=1），传 0 可跳过；用户确认组件只需在 opencode 换代时随 apk 层重建刷新，不加 CACHE_BUST。
 - [2026-11-12] 决策 | 包可见性 public 由用户在网页端操作（PAT 无 Packages 写权限，API PATCH 一律 404）。
+- [2026-12-08] 决策 | 主镜像 latest 内置无头浏览器 `chromium-headless-shell`（用户拍板：直接进主镜像、不用完整版）。APKINDEX 实测闭包 308 MiB（完整版 chromium 422）；ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-headless-shell + PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1（playwright/puppeteer 自带 glibc 浏览器 musl 跑不了，`npx playwright install chromium` 禁用于本镜像）。构建自检含 `--dump-dom about:blank` 冒烟。
+- [2026-12-08] 决策 | opencode v2 本身无内置浏览器（实查 v2.4.5：cli 零 playwright 依赖、core/src/tool 无 browser 工具）；`browser.*` 工具是 plugin-browser 由**接入端**（桌面 App 的 CDP）attach 到会话，跟前端走不跟容器走，用户桌面端/Web 混连导致工具时有时无，属预期。
 
 ## 环境坑
 - [2026-11-30] 环境坑 | /secrets/github 不是裸 token，是 git credential-store 格式（https://user:TOKEN@github.com）；调 API 前要先 sed 提取 TOKEN，直接 Bearer 整个文件会 401。
@@ -19,10 +21,12 @@
 - [2026-11-13] 环境坑 | 同版本勾 rebuild 不会刷新 apk 组件：BuildKit gha 层缓存 key 不含 Alpine 仓库状态；只有基础镜像 digest 变化（opencode 换代）apk 层才重跑。
 - [2026-11-18] 环境坑 | 运行容器可能被重建回官方镜像（组件全丢，workspace 卷与 /secrets 保留）；curl/jq/python 可能不存在，用 busybox wget（--header/--post-data 可用）+ Code Mode fetch 替代；apk 20 包 = 未补齐状态。
 - [2026-11-18] 环境坑 | busybox wget 会重编码 302 预签名 URL 导致 Actions 日志下载 401，日志只能靠构建门禁结论；api.github.com 偶发瞬时 401，重试即可。
+- [2026-12-08] 环境坑 | 运行容器重建时本地 git 历史可能被打回孤儿快照提交（`ahead 1, behind 30`，rebase 时全文件 add/add 冲突）；修法：`git diff origin/main HEAD > 补丁 && git reset --hard origin/main && git apply`（apply 前先 checkout 会因 diff 假象被删的文件如 patches/*.patch，本次 diff 里 "deleted newfolder patch" 即此假象，勿提交该删除）。
 - [2026-11-12] 环境坑 | busybox applet 与真实包重名（less/wget/ps/unzip 等），apk 装真包后 /etc/busybox-paths.d 机制自动顶替；验证要看 --version 不能只看命令存在。
 
 ## 结论
 
+- [2026-12-08] 结论 | v2.4.6 同步完成 + 无头浏览器进主镜像（run 48013986902，digest 24fe8440，manifest 层合计约 908 MiB，latest 已随迁，LABEL image.version=2.4.6）；newfolder 补丁前移至 patches/newfolder-v2.4.6.patch（三方合并 16 文件零冲突，方法同 2.4.5 版）。run 19 失败为设计内拦截：上游发 2.4.6 而当时缺补丁。监控脚本坑：Actions runs API 的 JSON 冒号后带空格，grep 需 `"head_sha": *"。
 - [2026-12-05] 结论 | v2.4.5 同步完成（run 47467302249，digest df701356，615 MiB，latest 已随迁）；上游未并入 newfolder，补丁需继续维护。**补丁前移更优方法（优于 README 配方）**：ours=新版本 tag / base=上一版 / theirs=上一版+旧补丁（先 git apply 生成），一次三方合并自动带上 zh/zht 词条与已解决冲突；v2.4.5 实测 16 文件零冲突，补丁见 patches/newfolder-v2.4.5.patch。
 - [2026-12-04] 结论 | 功能版流水线全绿落地（词条版 run 47264491758，digest fc61e5aa）：workflow `newfolder`（默认开）云端拉上游 tag → git apply patches/newfolder-v<版本>.patch → bun install + client 生成（git add 暂存）→ 补丁测试（core/server/app 单测 0 fail + protocol/client check:generated + 6 包 typecheck）→ bun 编 linux-x64 baseline-musl 单目标 → Dockerfile overlay 覆盖官方二进制 → 容器内起 serve 实测 fs/mkdir。曾验证测试强化版 run 47262093895（digest c7eb697c，与更早无测试版字节一致=可复现构建）。构建命令要点：OPENCODE_TARGET=linux-x64-baseline-musl、OPENCODE_VERSION、OPENCODE_CHANNEL=latest、BUN_COMPILE_RELEASE=bun-v1.4.4、先 update-models-snapshot.ts 生成快照；runner 用 setup-bun 1.4.4 + node 24。apk-only 退回路径见 opencode-image-apk-only.yml。
 - [2026-12-04] 环境坑 | 云端构建三连坑：①musl 二进制在 glibc runner 上不能执行（缺 ld-musl 解释器，--version 冒烟 127），版本门禁必须放 Alpine 容器内；②bun 单文件里前端 JS 压进 app 归档不可 grep（"New folder" 搜不到），只有服务端 JS 明文可 grep，前端功能要运行时实测；③opencode serve 未设 OPENCODE_PASSWORD 会随机生成密码且全部请求 401，鉴权是 Basic auth 用户名固定 "opencode"（OPENCODE_SERVER_PASSWORD 为 legacy 别名）。

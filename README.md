@@ -1,6 +1,6 @@
 # opencode-full
 
-对官方 `ghcr.io/anomalyco/opencode` 镜像的补全封装：**同一个 opencode 二进制**（当前 v2.4.5），
+对官方 `ghcr.io/anomalyco/opencode` 镜像的补全封装：**同一个 opencode 二进制**（当前 v2.4.6），
 但补齐了它运行所需的工具链，让 snapshot(undo/redo)、git 集成、`npm`/`npx` 类 MCP、Python、
 编译 C/C++ 等能力在容器里真正可用。
 
@@ -8,8 +8,8 @@
 
 | 项 | 值 |
 | --- | --- |
-| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.4.5` / `:latest`（同一镜像，含「新建文件夹」功能补丁） |
-| digest | `sha256:df7013567bd3a0b8060f1da56a88cdde4c6b8cd814ea9febb5aa9f08257b52b7` |
+| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.4.6` / `:latest`（同一镜像，含「新建文件夹」功能补丁 + 无头浏览器） |
+| digest | `sha256:24fe8440…`（run 48013986902 全绿；未压缩约 908 MiB，含 headless shell 层） |
 | 基础镜像 | `ghcr.io/anomalyco/opencode:<上游版本>`，继承其 `ENTRYPOINT ["opencode"]` |
 | 包可见性 | public，无需 `docker login` 即可拉取 |
 | 构建 | 手动触发 workflow（版本留空=跟随上游最新正式版；schedule 已注释，未开每日自动） |
@@ -63,8 +63,8 @@
 | 形态 | 未压缩 | `docker pull` 传输量 |
 | --- | --- | --- |
 | 官方镜像 | 约 265 MiB（opencode 二进制独占 249 MiB） | — |
-| **opencode-full 功能版（含编译链，无浏览器）** | — | **615 MiB**（2.4.5 实测） |
-| opencode-full 功能版 + 无头浏览器 | 约 +308 MiB（装机口径） | 615 MiB + headless shell 层（压缩约 +110，待构建实测回填） |
+| opencode-full 功能版（含编译链，无浏览器） | — | 615 MiB（2.4.5 实测） |
+| **opencode-full 功能版 + 无头浏览器（当前）** | — | **约 908 MiB**（2.4.6 manifest 层合计，无头 shell 层约 +290） |
 | opencode-full（`WITH_TOOLCHAIN=0`） | 约 425 MiB | — |
 
 大头：opencode 二进制层 118 + 编译链层 149 + node/python 运行时层 42（MiB，压缩后）。
