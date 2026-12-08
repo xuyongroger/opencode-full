@@ -31,7 +31,7 @@
 | 时区 | ❌ 无 tzdata，永远 UTC | ✅ tzdata + `ENV TZ=Asia/Shanghai`，`date` 输出 CST |
 | 排查工具（curl/jq/htop/ps/dig…） | 基本没有 | ✅ 见下表 |
 
-## 新增组件清单（36 个 apk 包 + 配置）
+## 新增组件清单（37 个 apk 包 + 配置）
 
 **层 1 · 基础能力与 GNU 兼容层**（顶替 busybox applet，直接影响 agent 生成的命令能否跑通）
 
@@ -48,6 +48,12 @@
 **层 3 · 编译链（默认启用，`--build-arg WITH_TOOLCHAIN=0` 可关）**：`make`、`g++`、`python3-dev`
 （自动带入 gcc、musl-dev、libstdc++-dev、binutils、libgomp）
 
+**层 4 · 无头浏览器**：`chromium-headless-shell` 158（Alpine 官方拆分的 chrome-headless-shell，
+装机闭包约 308 MiB，比完整版省 114 MiB）。配套 `ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-headless-shell`
+与跳过下载变量（puppeteer/playwright 自带的是 glibc 构建，musl 上跑不了）。用法：
+`npm i puppeteer-core` 直接用；playwright 需 `launch({ executablePath: '/usr/bin/chromium-headless-shell' })`。
+构建自检含真实冒烟：`--dump-dom about:blank` 必须渲染出 `<html`。
+
 **非包类改动**：`ENV TZ=Asia/Shanghai`（须在 RUN 之前，musl 下 TZ 为空会退回 UTC）+ `/etc/localtime`；
 `SHELL` 开 pipefail；`ARG BASE_IMAGE`/`OPENCODE_VERSION`/`WITH_TOOLCHAIN`；OCI `LABEL`；
 **构建期 18 项自检**（任一项失败即构建失败，不会推出"以为装好了"的镜像）。
@@ -57,7 +63,8 @@
 | 形态 | 未压缩 | `docker pull` 传输量 |
 | --- | --- | --- |
 | 官方镜像 | 约 265 MiB（opencode 二进制独占 249 MiB） | — |
-| **opencode-full（含编译链）** | 约 **780 MiB** | **实测 342 MiB**（9 层压缩） |
+| **opencode-full 功能版（含编译链，无浏览器）** | — | **615 MiB**（2.4.5 实测） |
+| opencode-full 功能版 + 无头浏览器 | 约 +308 MiB（装机口径） | 615 MiB + headless shell 层（压缩约 +110，待构建实测回填） |
 | opencode-full（`WITH_TOOLCHAIN=0`） | 约 425 MiB | — |
 
 大头：opencode 二进制层 118 + 编译链层 149 + node/python 运行时层 42（MiB，压缩后）。
@@ -159,11 +166,12 @@ docker run -d --name opencode \
 | musl 而非 glibc | apt 生态的 glibc 预编译二进制跑不了；要 glibc 请换 ubuntu 基础镜像自建 |
 | 无独立 `bun` | Alpine 仓库无此包；opencode 内置 bun 运行时，通常无需独立安装（Dockerfile 有可选安装块） |
 | 未装 `zsh`/`tmux`/`cmake`/`gdb` | 都有 apk 包，按需补 |
-| 镜像体积 | 含编译链未压缩约 780 MiB；介意可构建 `WITH_TOOLCHAIN=0` 变体（约 425 MiB） |
+| 无头浏览器仅 headless | `chromium-headless-shell` 无 GUI（不能 xvfb headed、不支持扩展）；登录自动化/渲染/CDP 调试全可用；需要 headed 就改装完整 `chromium`（+114 MiB） |
+| 镜像体积 | 功能版含编译链与无头浏览器；介意可构建 `WITH_TOOLCHAIN=0` 变体 |
 
 ## 相关文件
 
-- [docker/Dockerfile](docker/Dockerfile) —— 镜像定义（36 包 + 自检 + 时区 + 编译链开关 + 二进制 overlay）
+- [docker/Dockerfile](docker/Dockerfile) —— 镜像定义（37 包 + 自检 + 时区 + 编译链开关 + 无头浏览器 + 二进制 overlay）
 - [docker/README.md](docker/README.md) —— workflow 行为、自检样例、更多坑记录
 - [.github/workflows/opencode-image.yml](.github/workflows/opencode-image.yml) —— 云端构建流水线
 - [.github/workflows/opencode-image-apk-only.yml](.github/workflows/opencode-image-apk-only.yml) —— 备份：纯 apk 补全的原始流水线（上游并入功能后的退回路径）
