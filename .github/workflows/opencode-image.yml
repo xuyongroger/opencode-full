@@ -29,7 +29,7 @@ on:
         type: boolean
         default: false
       newfolder:
-        description: "应用「新建文件夹」功能补丁（需存在 patches/newfolder-v<版本>.patch）"
+        description: "应用「新建文件夹」功能补丁（缺本版补丁时自动从现存最高旧版补丁三方合并前移）"
         type: boolean
         default: true
 
@@ -139,7 +139,7 @@ jobs:
             # 原理（与人工配方一致，见 README）：补丁 index 行记录旧版 blob，
             # --3way 以上一版 tag 为 base、新 tag 为 ours、旧补丁应用态为 theirs 自动合并；
             # 上游没动的文件直接干净套用，动过的文件由 git 自动合并，真冲突才失败。
-            prev=$(ls patches/newfolder-v*.patch 2>/dev/null \
+            prev=$( { ls patches/newfolder-v*.patch 2>/dev/null || true; } \
                    | sed -E 's#.*newfolder-v##; s#\.patch$##' | sort -V | tail -1)
             case "${prev}" in
               ""|"${V}") echo "::error::没有可用补丁（v${V} 不存在且无旧版可前移），请人工生成或取消 newfolder 勾选"; exit 1 ;;
