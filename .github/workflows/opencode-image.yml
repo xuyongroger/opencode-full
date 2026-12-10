@@ -7,8 +7,9 @@ name: build-opencode-full-image
 # 功能补丁（默认开启）：勾选 newfolder 时，云端会检出上游对应 tag 源码、应用
 # patches/newfolder-v<X.Y.Z>.patch（目录选择器「新建文件夹」，改编自 PR #66991），
 # 用上游自身构建流程编译 linux-x64 musl 二进制，覆盖官方镜像内的二进制。
-# 补丁按版本命名：上游一换代就需要针对新版本重新生成补丁（生成流程见 README），
-# 没有匹配补丁时构建会报错并给出提示，也可以取消勾选先构建纯补全镜像。
+# 补丁按版本命名：上游换代后若缺当前版本补丁，CI 自动从现存最高版本补丁三方合并
+# 前移（git apply --3way）并双验证，照常构建；测试门禁全绿后把新补丁 commit 回 main。
+# 合并出现冲突则报错叫停（无法自动决策），需人工解冲突后按 README 重新生成。
 #
 # 目标架构：仅 linux/amd64（x86_64），不构建 arm64，因此无需 QEMU。
 #
@@ -33,7 +34,7 @@ on:
         default: true
 
 permissions:
-  contents: read
+  contents: write   # 需要：自动前移生成的补丁 commit 回 main
   packages: write
 
 concurrency:
@@ -121,19 +122,52 @@ jobs:
           path: upstream
           persist-credentials: false
 
-      - name: 应用新建文件夹补丁
+      - name: 应用新建文件夹补丁（缺本版时自动从旧版补丁前移）
         if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        id: newpatch
         env:
           V: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
           patch="patches/newfolder-v${V}.patch"
-          if [ ! -f "${patch}" ]; then
-            echo "::error::没有匹配 v${V} 的功能补丁（${patch} 不存在）。上游已换代：请按 README「重新生成功能补丁」一节针对 v${V} 重新生成，或取消 newfolder 勾选先构建纯补全镜像"
-            exit 1
+          if [ -f "${patch}" ]; then
+            # 干净 tag 检出必须能干净应用；任何冲突都直接失败，绝不静默丢功能
+            git -C upstream apply -v "${GITHUB_WORKSPACE}/${patch}"
+            echo "source=existing" >> "$GITHUB_OUTPUT"
+          else
+            # 自动前移：取现存最高版本补丁作为起点，三方合并到新 tag。
+            # 原理（与人工配方一致，见 README）：补丁 index 行记录旧版 blob，
+            # --3way 以上一版 tag 为 base、新 tag 为 ours、旧补丁应用态为 theirs 自动合并；
+            # 上游没动的文件直接干净套用，动过的文件由 git 自动合并，真冲突才失败。
+            prev=$(ls patches/newfolder-v*.patch 2>/dev/null \
+                   | sed -E 's#.*newfolder-v##; s#\.patch$##' | sort -V | tail -1)
+            case "${prev}" in
+              ""|"${V}") echo "::error::没有可用补丁（v${V} 不存在且无旧版可前移），请人工生成或取消 newfolder 勾选"; exit 1 ;;
+            esac
+            echo "缺 v${V} 补丁，尝试从 v${prev} 自动前移（三方合并）..."
+            # 上游检出是 shallow 单 tag，补取旧 tag（depth 1 即含该 tag 全部 blob，--3way 要用）
+            git -C upstream fetch -q --depth 1 origin "refs/tags/v${prev}:refs/tags/v${prev}"
+            head_sha=$(git -C upstream rev-parse HEAD)
+            if ! git -C upstream apply --3way "${GITHUB_WORKSPACE}/patches/newfolder-v${prev}.patch"; then
+              echo "::error::自动前移 v${prev}→v${V} 出现冲突（上游改到了补丁覆盖的代码），需人工解冲突后按 README 重新生成。未合并文件："
+              git -C upstream diff --name-only --diff-filter=U || true
+              exit 1
+            fi
+            git -C upstream add -A
+            git -C upstream diff --cached > "/tmp/newfolder-v${V}.patch"
+            [ -s "/tmp/newfolder-v${V}.patch" ] || { echo "::error::前移生成的补丁为空，异常"; exit 1; }
+            # 双验证：回到干净 v${V} 树，apply --check 必须过，且真实应用结果与补丁逐字节一致
+            git -C upstream reset -q --hard "${head_sha}"
+            git -C upstream clean -qfd
+            git -C upstream apply --check "/tmp/newfolder-v${V}.patch"
+            git -C upstream apply "/tmp/newfolder-v${V}.patch"
+            diff <(git -C upstream diff HEAD) "/tmp/newfolder-v${V}.patch" > /dev/null \
+              || { echo "::error::前移补丁复验不一致，拒绝使用"; exit 1; }
+            cp "/tmp/newfolder-v${V}.patch" "${GITHUB_WORKSPACE}/${patch}"
+            echo "source=autoported" >> "$GITHUB_OUTPUT"
+            echo "prev=${prev}" >> "$GITHUB_OUTPUT"
+            echo "自动前移成功：${patch}（基于 v${prev}，双验证通过）"
           fi
-          # 干净 tag 检出必须能干净应用；任何冲突都直接失败，绝不静默丢功能
-          git -C upstream apply -v "${GITHUB_WORKSPACE}/${patch}"
           # 基础 sanity：确认关键改动落位
           grep -q 'experimental/fs/mkdir' upstream/packages/protocol/openapi.json
           grep -q 'FileSystem.mkdir' upstream/packages/core/src/filesystem.ts
@@ -194,6 +228,23 @@ jobs:
           bun turbo typecheck --concurrency=3 \
             --filter=@opencode/core --filter=@opencode/server --filter=@opencode/app \
             --filter=@opencode/protocol --filter=@opencode/schema --filter=@opencode/client
+
+      - name: 回写自动前移的补丁到仓库
+        # 只有本轮是自动前移才回写；且必须放在补丁测试全绿之后，坏补丁绝不入库
+        if: steps.ver.outputs.skip != 'true' && inputs.newfolder && steps.newpatch.outputs.source == 'autoported'
+        env:
+          V: ${{ steps.ver.outputs.version }}
+          PREV: ${{ steps.newpatch.outputs.prev }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "patches/newfolder-v${V}.patch"
+          git commit -q -m "patches: newfolder 自动前移至 v${V}（基于 v${PREV}，CI 三方合并+双验证）"
+          # main 可能已有并发新提交，推不上就只警告：本次构建用的是工作区里的补丁，不受影响，
+          # 顶多下次构建再前移一次（幂等）。
+          git push -q origin "HEAD:main" \
+            || echo "::warning::补丁回写 push 失败（并发推送？），不影响本次构建；下次运行会自动重新前移"
 
       - name: 构建 opencode 二进制（linux-x64 baseline-musl）
         if: steps.ver.outputs.skip != 'true' && inputs.newfolder

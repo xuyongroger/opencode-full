@@ -8,6 +8,7 @@
 
 - [2026-11-12] 决策 | 构建方案：GitHub Actions 云端探测上游 anomalyco/opencode 新 release → 仅 linux/amd64 构建 → 推 ghcr.io/xuyongroger/opencode-full（:<版本> + :latest）。schedule 注释关闭，只留手动 Run workflow。
 - [2026-11-12] 决策 | 版本探测不能用 /releases/latest（上游 latest 标记停在 1.19.x，且混有 process-daemon-*/vscode-* release），必须用 releases 列表 → 排除 draft/prerelease → grep 'vX.Y.Z' → sort -V 取最大。
+- [2026-12-10] 决策 | workflow 内置补丁自动前移：缺 `newfolder-v<本版>.patch` 时 CI 自动取最高旧版补丁 `git apply --3way`（浅克隆需先 `fetch --depth 1` 旧 tag 才有合并基 blob）→ diff --cached 生成新补丁 → 双验证 → 测试门禁全绿后回写 commit 到 main（permissions 已升 contents: write）；冲突则报错列文件、人工配方兜底。已用 2.4.5→2.4.6 场景本地演练，产物与人工版逐字节一致。今后上游换代说一句"推送编译"即可全自动。
 - [2026-11-12] 决策 | 编译链 make g++ python3-dev 默认启用（ARG WITH_TOOLCHAIN=1），传 0 可跳过；用户确认组件只需在 opencode 换代时随 apk 层重建刷新，不加 CACHE_BUST。
 - [2026-11-12] 决策 | 包可见性 public 由用户在网页端操作（PAT 无 Packages 写权限，API PATCH 一律 404）。
 - [2026-12-08] 决策 | 主镜像 latest 内置无头浏览器 `chromium-headless-shell`（用户拍板：直接进主镜像、不用完整版）。APKINDEX 实测闭包 308 MiB（完整版 chromium 422）；ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-headless-shell + PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1（playwright/puppeteer 自带 glibc 浏览器 musl 跑不了，`npx playwright install chromium` 禁用于本镜像）。构建自检含 `--dump-dom about:blank` 冒烟。
@@ -26,7 +27,8 @@
 
 ## 结论
 
-- [2026-12-08] 结论 | v2.4.6 同步完成 + 无头浏览器进主镜像（run 48013986902，digest 24fe8440，manifest 层合计约 908 MiB，latest 已随迁，LABEL image.version=2.4.6）；newfolder 补丁前移至 patches/newfolder-v2.4.6.patch（三方合并 16 文件零冲突，方法同 2.4.5 版）。run 19 失败为设计内拦截：上游发 2.4.6 而当时缺补丁。监控脚本坑：Actions runs API 的 JSON 冒号后带空格，grep 需 `"head_sha": *"。
+- [2026-12-08] 结论 | opencode 模型目录按类型分视图：`/models` 与 `opencode models` **只列 chat 类型**（image 等非 chat 类型不会出现在选择器，flux 属预期）；查非 chat 模型用 `opencode api GET "/api/model?types=<类型>"`，可加 `location%5Bdirectory%5D=<目录>` 按项目目录求值；服务器 OpenAPI 全文在 `opencode api GET /openapi.json`（Model.Type 枚举、各端点参数都在里面，比文档全）。
+- [2026-12-08] 结论 | v2.4.6 同步完成 + 无头浏览器进主镜像（run 48013986902，digest 24fe8440，manifest 层合计约 908 MiB，latest 已随迁，LABEL image.version=2.4.6）；newfolder 补丁前移至 patches/newfolder-v2.4.6.patch（三方合并 16 文件零冲突，方法同 2.4.5 版）。run 19 失败为设计内拦截：上游发 2.4.6 而当时缺补丁。监控脚本坑：Actions runs API 返回 pretty-print 多行 JSON，按行 grep/sed 提取字段必失败，轮询脚本应整体匹配后改用 Code Mode fetch 判状态，别写脆弱 shell 解析。
 - [2026-12-05] 结论 | v2.4.5 同步完成（run 47467302249，digest df701356，615 MiB，latest 已随迁）；上游未并入 newfolder，补丁需继续维护。**补丁前移更优方法（优于 README 配方）**：ours=新版本 tag / base=上一版 / theirs=上一版+旧补丁（先 git apply 生成），一次三方合并自动带上 zh/zht 词条与已解决冲突；v2.4.5 实测 16 文件零冲突，补丁见 patches/newfolder-v2.4.5.patch。
 - [2026-12-04] 结论 | 功能版流水线全绿落地（词条版 run 47264491758，digest fc61e5aa）：workflow `newfolder`（默认开）云端拉上游 tag → git apply patches/newfolder-v<版本>.patch → bun install + client 生成（git add 暂存）→ 补丁测试（core/server/app 单测 0 fail + protocol/client check:generated + 6 包 typecheck）→ bun 编 linux-x64 baseline-musl 单目标 → Dockerfile overlay 覆盖官方二进制 → 容器内起 serve 实测 fs/mkdir。曾验证测试强化版 run 47262093895（digest c7eb697c，与更早无测试版字节一致=可复现构建）。构建命令要点：OPENCODE_TARGET=linux-x64-baseline-musl、OPENCODE_VERSION、OPENCODE_CHANNEL=latest、BUN_COMPILE_RELEASE=bun-v1.4.4、先 update-models-snapshot.ts 生成快照；runner 用 setup-bun 1.4.4 + node 24。apk-only 退回路径见 opencode-image-apk-only.yml。
 - [2026-12-04] 环境坑 | 云端构建三连坑：①musl 二进制在 glibc runner 上不能执行（缺 ld-musl 解释器，--version 冒烟 127），版本门禁必须放 Alpine 容器内；②bun 单文件里前端 JS 压进 app 归档不可 grep（"New folder" 搜不到），只有服务端 JS 明文可 grep，前端功能要运行时实测；③opencode serve 未设 OPENCODE_PASSWORD 会随机生成密码且全部请求 401，鉴权是 Basic auth 用户名固定 "opencode"（OPENCODE_SERVER_PASSWORD 为 legacy 别名）。
@@ -38,8 +40,6 @@
 - [2026-11-12] 结论 | ghcr 匿名拉取验证：token 端点取匿名 token 后 GET /v2/xuyongroger/opencode-full/manifests/latest 返回 200 = public 生效。
 
 ## 待办
-
-- [2026-11-12] 待办 | GHCR 里误推的 1.19.5 版本可在包页面 Versions 删除（token 无权限，需用户网页操作）。
 
 ## 用户偏好
 

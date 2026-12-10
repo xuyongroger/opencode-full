@@ -121,7 +121,12 @@ docker run -d --name opencode \
 
 ### 重新生成功能补丁（上游换代时）
 
-补丁按版本命名，上游出新版本后 workflow 会明确报错提示缺补丁。步骤（以 v2.4.5 为例）：
+补丁按版本命名。**上游换代后缺本版补丁时 CI 会自动前移**：取现存最高版本补丁，在云端
+对新版 tag 做 `git apply --3way`（补丁 index 行自带旧版 blob 作合并基），生成新补丁并
+双验证（干净树 `apply --check` + 重放逐字节比对），测试门禁全绿后自动 commit 回 `patches/`。
+近几代上游都没动补丁覆盖的代码，这条路全程无人值守。v2.4.6 实装前做过演练：自动产物
+与人工版逐字节一致。**只有三方合并仍冲突时**（上游改到补丁覆盖的代码）CI 才报错叫停
+并列出冲突文件，此时按下面人工配方处理：
 
 1. 取上游 tag `vX.Y.Z`、PR head（`1fa9910e`）与 PR 分叉点（`2204311e`）三方对 `patches/pr66991.diff`
    涉及的文件逐个 `git merge-file`（ours=新版本, base=分叉点, theirs=PR head）。
@@ -141,8 +146,8 @@ docker run -d --name opencode \
 
 - **跟随上游新版本**：仓库 Actions → `build-opencode-full-image` → Run workflow（版本留空）。
   同版本已存在会自动跳过；填版本号可指定；勾选 `rebuild` 强制重建；`newfolder`（默认勾选）控制是否
-  合入「新建文件夹」功能补丁——上游换代后需先按[重新生成功能补丁](#重新生成功能补丁上游换代时)补一份
-  新版本的补丁，否则功能构建会报"缺补丁"失败（此时可临时取消勾选先出纯补全镜像）。
+  合入「新建文件夹」功能补丁——上游换代后缺补丁时 workflow 会**自动前移生成**（见
+  [重新生成功能补丁](#重新生成功能补丁上游换代时)），仅前移冲突时才需要人工补补丁。
 - 版本探测**不能用** `/releases/latest`（上游 latest 标记停在旧版且混有
   `process-daemon-*`/`vscode-*` 产品线），workflow 已改为「release 列表 → 过滤 `vX.Y.Z` → `sort -V` 取最大」。
 - 每日 `schedule` 当前**注释关闭**，恢复见 workflow 内注释。
