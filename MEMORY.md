@@ -27,6 +27,7 @@
 
 ## 结论
 
+- [2026-12-10] 结论 | v2.5.1 同步完成（run 48555824232，digest 459472d1，manifest 层合计约 910 MiB，latest 随迁，LABEL=2.5.1）；补丁由并行会话移植（710a622），本会话直用路径构建；另一会话还修了自动前移边界（ea7313a）。自动前移实战待 2.5.2+。
 - [2026-12-08] 结论 | opencode 模型目录按类型分视图：`/models` 与 `opencode models` **只列 chat 类型**（image 等非 chat 类型不会出现在选择器，flux 属预期）；查非 chat 模型用 `opencode api GET "/api/model?types=<类型>"`，可加 `location%5Bdirectory%5D=<目录>` 按项目目录求值；服务器 OpenAPI 全文在 `opencode api GET /openapi.json`（Model.Type 枚举、各端点参数都在里面，比文档全）。
 - [2026-12-08] 结论 | v2.4.6 同步完成 + 无头浏览器进主镜像（run 48013986902，digest 24fe8440，manifest 层合计约 908 MiB，latest 已随迁，LABEL image.version=2.4.6）；newfolder 补丁前移至 patches/newfolder-v2.4.6.patch（三方合并 16 文件零冲突，方法同 2.4.5 版）。run 19 失败为设计内拦截：上游发 2.4.6 而当时缺补丁。监控脚本坑：Actions runs API 返回 pretty-print 多行 JSON，按行 grep/sed 提取字段必失败，轮询脚本应整体匹配后改用 Code Mode fetch 判状态，别写脆弱 shell 解析。
 - [2026-12-05] 结论 | v2.4.5 同步完成（run 47467302249，digest df701356，615 MiB，latest 已随迁）；上游未并入 newfolder，补丁需继续维护。**补丁前移更优方法（优于 README 配方）**：ours=新版本 tag / base=上一版 / theirs=上一版+旧补丁（先 git apply 生成），一次三方合并自动带上 zh/zht 词条与已解决冲突；v2.4.5 实测 16 文件零冲突，补丁见 patches/newfolder-v2.4.5.patch。
