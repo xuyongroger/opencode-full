@@ -1,0 +1,778 @@
+diff --git a/packages/app/e2e/regression/directory-picker.spec.ts b/packages/app/e2e/regression/directory-picker.spec.ts
+index 44d2882e..c3f8a040 100644
+--- a/packages/app/e2e/regression/directory-picker.spec.ts
++++ b/packages/app/e2e/regression/directory-picker.spec.ts
+@@ -8,7 +8,7 @@ test.use({ viewport: { width: 1440, height: 900 } })
+ const directory = "C:/OpenCode/Picker"
+ 
+ // Opens the folder picker from Settings > Projects once its root has listed.
+-async function openPicker(page: Page, input: Pick<MockServerConfig, "fileList" | "findFiles">) {
++async function openPicker(page: Page, input: Pick<MockServerConfig, "fileList" | "findFiles" | "onFileMkdir">) {
+   await openSettings(page, { name: "Picker", seed: { tabs: [] }, ...input })
+   await page.getByTestId("settings-screen").getByRole("tab", { name: "Projects", exact: true }).click()
+   await page.getByRole("button", { name: "Add project", exact: true }).click()
+@@ -45,6 +45,50 @@ test("Tab and Enter while suggestions load act on the typed folder, not the prev
+   search.release()
+ })
+ 
++test("creates a folder in the server picker and selects it", async ({ page }) => {
++  const created: string[] = []
++  const picker = await openPicker(page, {
++    fileList: (path) => (path === directory ? [fileNode(directory, "alpha", "directory")] : []),
++    onFileMkdir: ({ path }) => void created.push(path),
++  })
++
++  await picker.getByRole("treeitem", { name: "alpha", exact: true }).click()
++  await picker.getByRole("button", { name: "New folder", exact: true }).click()
++  await picker.getByRole("textbox", { name: "Folder name or path", exact: true }).fill("beta")
++  await picker.getByRole("button", { name: "Create", exact: true }).click()
++
++  await expect.poll(() => created).toEqual([`${directory}/beta`])
++  await expect(picker.getByRole("navigation", { name: "Folder path" })).toContainText("beta")
++
++  await picker.getByRole("button", { name: "New folder", exact: true }).click()
++  await picker.getByRole("textbox", { name: "Folder name or path", exact: true }).fill("C:/OpenCode/Elsewhere")
++  await picker.getByRole("button", { name: "Create", exact: true }).click()
++
++  await expect.poll(() => created).toEqual([`${directory}/beta`, "C:/OpenCode/Elsewhere"])
++  await expect(picker.getByRole("navigation", { name: "Folder path" })).toContainText("Elsewhere")
++  await picker.getByRole("button", { name: "Select folder", exact: true }).click()
++  await expect(picker).toBeHidden()
++})
++
++test("keeps the new folder form open through a rejected name and a failed create", async ({ page }) => {
++  const picker = await openPicker(page, { fileList: () => [] })
++
++  await picker.getByRole("button", { name: "New folder", exact: true }).click()
++  const input = picker.getByRole("textbox", { name: "Folder name or path", exact: true })
++  await input.fill("a/b")
++  await picker.getByRole("button", { name: "Create", exact: true }).click()
++  await expect(picker.getByRole("alert")).toContainText("Enter a folder name")
++
++  await input.fill("beta")
++  await picker.getByRole("button", { name: "Create", exact: true }).click()
++  await expect(picker.getByRole("alert")).toContainText("Couldn’t create the folder")
++  await expect(input).toHaveValue("beta")
++
++  await picker.getByRole("button", { name: "Create", exact: true }).press("Escape")
++  await expect(picker).toBeVisible()
++  await expect(picker.getByRole("button", { name: "New folder", exact: true })).toBeFocused()
++})
++
+ test("a folder that cannot be listed leaves the root readable and retries when expanded", async ({ page }) => {
+   let failures = 0
+ 
+diff --git a/packages/app/e2e/utils/mock-api.ts b/packages/app/e2e/utils/mock-api.ts
+index 104ed384..77f5e56e 100644
+--- a/packages/app/e2e/utils/mock-api.ts
++++ b/packages/app/e2e/utils/mock-api.ts
+@@ -337,6 +337,13 @@ const Group = HttpApiGroup.make("mock")
+       error: Unsupported,
+     }),
+   )
++  .add(
++    HttpApiEndpoint.post("fsMkdir", "/api/experimental/fs/mkdir", {
++      query: Query,
++      success: Json,
++      error: Unsupported,
++    }),
++  )
+   .add(HttpApiEndpoint.post("fsWatch", "/api/experimental/fs/watch", { success: NoContent }))
+   .add(HttpApiEndpoint.delete("fsUnwatch", "/api/experimental/fs/watch", { success: NoContent }))
+   .add(HttpApiEndpoint.get("shell", "/api/shell", { success: Json }))
+diff --git a/packages/app/e2e/utils/mock-server.ts b/packages/app/e2e/utils/mock-server.ts
+index 3a61bf8f..1ba4fb8c 100644
+--- a/packages/app/e2e/utils/mock-server.ts
++++ b/packages/app/e2e/utils/mock-server.ts
+@@ -69,6 +69,9 @@ export interface MockServerConfig {
+   // Records `POST /api/experimental/fs/write` (attachment uploads), which answers the requested path.
+   // Without it, writes answer 501 MockUnsupported.
+   onFileWrite?: (input: { path: string; directory: string; body: string }) => void
++  // Runs on POST /api/experimental/fs/mkdir with the requested absolute path; the mock answers that path.
++  // Without it, mkdir answers 501 MockUnsupported.
++  onFileMkdir?: (input: { path: string; directory: string }) => void
+   configEntries?: unknown[]
+   directory: string
+   project: unknown
+@@ -1187,6 +1190,19 @@ function mockHandlers(
+             return { location: location(config, directory), data: { path } }
+           })
+         },
++        fsMkdir: (ctx) => {
++          const mkdir = config.onFileMkdir
++
++          if (!mkdir) return unsupported("create folders", "onFileMkdir")
++
++          return Effect.sync(() => {
++            const directory = requestDirectory(config, ctx.request)
++            const path = new URL(ctx.request.url, "http://localhost").searchParams.get("path") ?? ""
++            mkdir({ path, directory })
++
++            return { location: location(config, directory), data: { path } }
++          })
++        },
+         shell: (ctx) =>
+           Effect.sync(() => ({
+             location: location(config, requestDirectory(config, ctx.request)),
+diff --git a/packages/app/src/runtime/i18n/en.ts b/packages/app/src/runtime/i18n/en.ts
+index 1c029da6..f3ed987a 100644
+--- a/packages/app/src/runtime/i18n/en.ts
++++ b/packages/app/src/runtime/i18n/en.ts
+@@ -576,6 +576,12 @@ export const dict = {
+   "dialog.directory.recentProject": "{{name}} ({{path}})",
+   "dialog.directory.gitRepo": "git repo",
+   "dialog.directory.readError": "Unable to read this folder",
++  "dialog.directory.newFolder": "New folder",
++  "dialog.directory.newFolder.placeholder": "Folder name or path",
++  "dialog.directory.newFolder.create": "Create",
++  "dialog.directory.newFolder.creating": "Creating…",
++  "dialog.directory.newFolder.invalid": "Enter a folder name or an absolute path.",
++  "dialog.directory.newFolder.failed": "Couldn’t create the folder.",
+ 
+   "dialog.server.add.title": "Add server",
+   "dialog.server.add.url": "Server address",
+diff --git a/packages/app/src/runtime/i18n/zh.ts b/packages/app/src/runtime/i18n/zh.ts
+index 87e3549b..aca848f1 100644
+--- a/packages/app/src/runtime/i18n/zh.ts
++++ b/packages/app/src/runtime/i18n/zh.ts
+@@ -268,6 +268,12 @@ export const dict = {
+   "dialog.directory.action.selectFile": "选择文件",
+   "dialog.directory.action.selectFolder": "选择文件夹",
+   "dialog.directory.readError": "无法读取此文件夹",
++  "dialog.directory.newFolder": "新建文件夹",
++  "dialog.directory.newFolder.placeholder": "文件夹名称或路径",
++  "dialog.directory.newFolder.create": "创建",
++  "dialog.directory.newFolder.creating": "创建中…",
++  "dialog.directory.newFolder.invalid": "请输入文件夹名称或绝对路径。",
++  "dialog.directory.newFolder.failed": "无法创建文件夹。",
+ 
+   "dialog.server.add.title": "添加服务器",
+   "dialog.server.add.url": "服务器 URL",
+diff --git a/packages/app/src/runtime/i18n/zht.ts b/packages/app/src/runtime/i18n/zht.ts
+index 733538aa..00454228 100644
+--- a/packages/app/src/runtime/i18n/zht.ts
++++ b/packages/app/src/runtime/i18n/zht.ts
+@@ -253,6 +253,12 @@ export const dict = {
+   "dialog.directory.action.selectFile": "選擇檔案",
+   "dialog.directory.action.selectFolder": "選擇資料夾",
+   "dialog.directory.readError": "無法讀取此資料夾",
++  "dialog.directory.newFolder": "新建資料夾",
++  "dialog.directory.newFolder.placeholder": "資料夾名稱或路徑",
++  "dialog.directory.newFolder.create": "建立",
++  "dialog.directory.newFolder.creating": "建立中…",
++  "dialog.directory.newFolder.invalid": "請輸入資料夾名稱或絕對路徑。",
++  "dialog.directory.newFolder.failed": "無法建立資料夾。",
+ 
+   "dialog.server.add.title": "新增伺服器",
+   "dialog.server.add.url": "伺服器 URL",
+diff --git a/packages/app/src/workspaces/selection/dialog.css b/packages/app/src/workspaces/selection/dialog.css
+index 82e2e40e..aad3c8dd 100644
+--- a/packages/app/src/workspaces/selection/dialog.css
++++ b/packages/app/src/workspaces/selection/dialog.css
+@@ -127,6 +127,32 @@
+   border-bottom: 0.5px solid var(--v2-border-border-base);
+ }
+ 
++.directory-picker-new-folder-button {
++  flex-shrink: 0;
++}
++
++.directory-picker-new-folder {
++  display: flex;
++  flex-shrink: 0;
++  align-items: center;
++  gap: 8px;
++  padding: 8px;
++  border-bottom: 0.5px solid var(--v2-border-border-base);
++}
++
++.directory-picker-new-folder-input {
++  min-width: 0;
++  flex: 1 1 auto;
++}
++
++.directory-picker-new-folder-error {
++  flex-shrink: 0;
++  margin: 0;
++  padding: 0 10px 8px;
++  color: var(--v2-state-fg-danger);
++  font-size: 12px;
++}
++
+ .directory-picker-breadcrumbs {
+   display: flex;
+   min-width: 0;
+diff --git a/packages/app/src/workspaces/selection/dialog.tsx b/packages/app/src/workspaces/selection/dialog.tsx
+index 2477a3f9..b598903e 100644
+--- a/packages/app/src/workspaces/selection/dialog.tsx
++++ b/packages/app/src/workspaces/selection/dialog.tsx
+@@ -38,6 +38,7 @@ import {
+   listPickerDirectory,
+   pickerRelativePath,
+   pickerAbsolutePath,
++  pickerFolderPath,
+ } from "./domain"
+ import {
+   createPickerTreeState,
+@@ -75,6 +76,8 @@ interface DirectoryPickerDialogProps {
+   start?: string
+ }
+ 
++type NewFolderState = { open: boolean; name: string; busy: boolean; error?: string }
++
+ export function DirectoryPickerDialog(props: DirectoryPickerDialogProps) {
+   const servers = useServers()
+   const serverCtx = useServer().ctx
+@@ -94,6 +97,7 @@ export function DirectoryPickerDialog(props: DirectoryPickerDialogProps) {
+     tree: createPickerTreeState(),
+     combobox: createPickerComboboxState(),
+   })
++  const [newFolder, setNewFolder] = createSignal<NewFolderState>({ open: false, name: "", busy: false })
+ 
+   const treeMachine = createMemo(() => machines().tree)
+   const treeView = createMemo(() => pickerTreeView(treeMachine(), policy))
+@@ -105,6 +109,7 @@ export function DirectoryPickerDialog(props: DirectoryPickerDialogProps) {
+   let tree: FileTree | undefined
+   let container: HTMLDivElement | undefined
+   let pathArea: HTMLDivElement | undefined
++  let newFolderTrigger: HTMLButtonElement | undefined
+ 
+   const knownGitRepos = createMemo(() => {
+     const keys = new Set<string>()
+@@ -195,6 +200,41 @@ export function DirectoryPickerDialog(props: DirectoryPickerDialogProps) {
+     dispatchTree({ type: "directory.chosen", ...navigation(directory), fromInput: false })
+   }
+ 
++  function closeNewFolder() {
++    setNewFolder({ open: false, name: "", busy: false })
++    newFolderTrigger?.focus()
++  }
++
++  async function createFolder() {
++    if (newFolder().busy) return
++    const base = treeView().root
++    const requestLocation = location()
++
++    if (!base || !requestLocation) return
++
++    const path = pickerFolderPath(base, newFolder().name, home())
++
++    if (!path) {
++      setNewFolder((state) => ({ ...state, error: language.t("dialog.directory.newFolder.invalid") }))
++
++      return
++    }
++
++    setNewFolder((state) => ({ ...state, busy: true, error: undefined }))
++
++    try {
++      const created = await sdk.api.experimental.file.mkdir({ location: requestLocation, path })
++      closeNewFolder()
++      choose(created.data.path)
++    } catch {
++      setNewFolder((state) => ({
++        ...state,
++        busy: false,
++        error: language.t("dialog.directory.newFolder.failed"),
++      }))
++    }
++  }
++
+   function navigation(path: string) {
+     return { path, home: home(), fallback: start() || home(), located: Boolean(location()) }
+   }
+@@ -832,7 +872,72 @@ export function DirectoryPickerDialog(props: DirectoryPickerDialogProps) {
+                 )}
+               </For>
+             </nav>
++            <Show when={policy.action === "directory"}>
++              <Button
++                ref={newFolderTrigger}
++                size="small"
++                variant="ghost-muted"
++                icon="plus"
++                class="directory-picker-new-folder-button"
++                disabled={!location() || !treeView().root || newFolder().busy}
++                onClick={() => setNewFolder({ open: true, name: "", busy: false })}
++              >
++                {language.t("dialog.directory.newFolder")}
++              </Button>
++            </Show>
+           </div>
++          <Show when={newFolder().open}>
++            <form
++              class="directory-picker-new-folder"
++              data-owns-escape=""
++              onKeyDown={(event) => {
++                if (event.key !== "Escape" || event.isComposing) return
++                event.preventDefault()
++                if (newFolder().busy) return
++                event.stopPropagation()
++                closeNewFolder()
++              }}
++              onSubmit={(event) => {
++                event.preventDefault()
++                void createFolder()
++              }}
++            >
++              <TextInput
++                class="directory-picker-new-folder-input"
++                appearance="small"
++                value={newFolder().name}
++                placeholder={language.t("dialog.directory.newFolder.placeholder")}
++                autofocus
++                autocomplete="off"
++                spellcheck={false}
++                aria-label={language.t("dialog.directory.newFolder.placeholder")}
++                invalid={!!newFolder().error}
++                onInput={(event) =>
++                  setNewFolder((state) => ({ ...state, name: event.currentTarget.value, error: undefined }))
++                }
++              />
++              <Button
++                type="submit"
++                size="small"
++                variant="contrast"
++                disabled={newFolder().busy || !newFolder().name.trim()}
++              >
++                {newFolder().busy
++                  ? language.t("dialog.directory.newFolder.creating")
++                  : language.t("dialog.directory.newFolder.create")}
++              </Button>
++              <Button type="button" size="small" variant="neutral" disabled={newFolder().busy} onClick={closeNewFolder}>
++                {language.t("common.cancel")}
++              </Button>
++            </form>
++            <Show when={newFolder().error}>
++              {(error) => (
++                <p class="directory-picker-new-folder-error" role="alert">
++                  {error()}
++                </p>
++              )}
++            </Show>
++          </Show>
+           <div
+             class="directory-picker-browser"
+             ref={container}
+diff --git a/packages/app/src/workspaces/selection/domain.test.ts b/packages/app/src/workspaces/selection/domain.test.ts
+index e3084f5d..5444b71a 100644
+--- a/packages/app/src/workspaces/selection/domain.test.ts
++++ b/packages/app/src/workspaces/selection/domain.test.ts
+@@ -16,6 +16,8 @@ import {
+   pickerParent,
+   pickerRoot,
+   pickerAbsoluteInput,
++  pickerFolderName,
++  pickerFolderPath,
+ } from "./domain"
+ 
+ type Sdk = Parameters<typeof listPickerDirectory>[0]
+@@ -601,3 +603,37 @@ test("wraps autocomplete keyboard navigation", () => {
+   expect(nextSuggestionIndex(0, -1, 4)).toBe(3)
+   expect(nextSuggestionIndex(0, 1, 0)).toBe(-1)
+ })
++
++test.each([
++  ["repo", "repo"],
++  ["  repo  ", "repo"],
++  ["my folder", "my folder"],
++  ["", undefined],
++  ["   ", undefined],
++  [".", undefined],
++  ["..", undefined],
++  ["a/b", undefined],
++  ["a\\b", undefined],
++  ["a\u0000b", undefined],
++])("accepts %p as a folder name", (input, expected) => {
++  expect(pickerFolderName(input)).toBe(expected)
++})
++
++test.each([
++  ["/repo", "new", "/home/luke", "/repo/new"],
++  ["/repo/", "new", "/home/luke", "/repo/new"],
++  ["/", "new", "/home/luke", "/new"],
++  ["/repo", "/new", "/home/luke", "/new"],
++  ["/repo", "~/new", "/home/luke", "/home/luke/new"],
++  ["/repo", "D:/new", "/home/luke", "D:/new"],
++  ["/repo", "//Server/Share/new", "/home/luke", "//Server/Share/new"],
++  ["C:/Users/luke", "new", "C:/Users/luke", "C:/Users/luke/new"],
++  ["C:/Users/luke/", "new", "C:/Users/luke", "C:/Users/luke/new"],
++  ["//Server/Share", "new", "C:/Users/luke", "//Server/Share/new"],
++  ["/repo", "a/b", "/home/luke", undefined],
++  ["/repo", "..", "/home/luke", undefined],
++  ["/repo", "", "/home/luke", undefined],
++  ["/repo", "~/new", "", undefined],
++])("resolves %p and %p (home %p) to %p", (parent, value, home, expected) => {
++  expect(pickerFolderPath(parent, value, home)).toBe(expected)
++})
+diff --git a/packages/app/src/workspaces/selection/domain.ts b/packages/app/src/workspaces/selection/domain.ts
+index 305e9e56..52f26153 100644
+--- a/packages/app/src/workspaces/selection/domain.ts
++++ b/packages/app/src/workspaces/selection/domain.ts
+@@ -68,6 +68,32 @@ export function pickerFileSearchQuery(root: string, input: string, home: string)
+   return value
+ }
+ 
++/** A single folder name, or undefined when it is empty or could escape the directory. */
++export function pickerFolderName(value: string) {
++  const name = value.trim()
++
++  if (!name || name === "." || name === ".." || /[\\/\u0000]/.test(name)) return
++
++  return name
++}
++
++/** The absolute path of a new folder, or undefined when the input is neither a name nor an absolute path. */
++export function pickerFolderPath(directory: string, value: string, home: string) {
++  const input = value.trim()
++
++  if (!input) return
++
++  if (input.startsWith("~") || pickerRoot(input)) {
++    if (input.startsWith("~") && !home.trim()) return
++
++    return pickerAbsoluteInput(input, home, directory)
++  }
++
++  const name = pickerFolderName(input)
++
++  return name ? joinPickerPath(directory, name) : undefined
++}
++
+ export function pickerAbsoluteInput(input: string, home: string, current: string) {
+   const value = normalizePickerDrive(input).replace(/^~(?=\/|$)/, normalizePickerDrive(home))
+ 
+diff --git a/packages/core/src/filesystem.ts b/packages/core/src/filesystem.ts
+index 68341ed0..3dbe15f7 100644
+--- a/packages/core/src/filesystem.ts
++++ b/packages/core/src/filesystem.ts
+@@ -1,6 +1,6 @@
+ export * as FileSystem from "./filesystem.js"
+ 
+-import { Entry, FileSystem, FindInput, Write } from "@opencode/schema/filesystem"
++import { Entry, FileSystem, FindInput, Mkdir, Write } from "@opencode/schema/filesystem"
+ import { makeLocationNode } from "@opencode/util/effect/app-node"
+ import { FSUtil } from "@opencode/util/fs-util"
+ import { Context, Effect, Layer, Option, PlatformError, Schema, Stream } from "effect"
+@@ -22,6 +22,11 @@ export interface WriteInput {
+   readonly data: Uint8Array
+ }
+ 
++export interface MkdirInput {
++  /** An absolute path in the environment; missing parent directories are created. */
++  readonly path: string
++}
++
+ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("FileSystem.NotFoundError", {
+   path: RelativePath,
+ }) {}
+@@ -63,7 +68,7 @@ export interface ListInput {
+   readonly path?: string
+ }
+ 
+-export { FindInput, Write }
++export { FindInput, Mkdir, Write }
+ 
+ export const DEFAULT_SEARCH_LIMIT = 100
+ export const DEFAULT_SEARCH_TIMEOUT_MS = 30_000
+@@ -103,6 +108,8 @@ export interface Interface {
+   readonly find: (input: FindInput) => Effect.Effect<Entry[], UnavailableError>
+   /** Writes a file at an absolute path or one relative to the location; not confined to it. */
+   readonly write: (input: WriteInput) => Effect.Effect<Write, UnavailableError>
++  /** Creates a directory at an absolute path in the environment; not confined to the location. */
++  readonly mkdir: (input: MkdirInput) => Effect.Effect<Mkdir>
+ }
+ 
+ export class Service extends Context.Service<Service, Interface>()("@opencode/FileSystem") {}
+@@ -170,6 +177,12 @@ const baseLayer = Layer.effect(
+     return Service.of({
+       find: (input) =>
+         unavailable ? Effect.fail(new UnavailableError({ message: UNAVAILABLE_MESSAGE })) : search.find(input),
++      // Like write, mkdir is not confined to the location so the picker can create a project folder.
++      mkdir: Effect.fn("FileSystem.mkdir")(function* (input) {
++        const target = input.path
++        yield* environment.files.mkdir(target).pipe(Effect.orDie)
++        return Mkdir.make({ path: AbsolutePath.make(target) })
++      }),
+       read: Effect.fn("FileSystem.read")(function* (input) {
+         if (unavailable) return yield* new UnavailableError({ message: UNAVAILABLE_MESSAGE })
+         if (input.path.includes("\u0000")) return yield* new NotFoundError({ path: input.path })
+diff --git a/packages/protocol/openapi.json b/packages/protocol/openapi.json
+index ac9bd7d8..af8e6275 100644
+--- a/packages/protocol/openapi.json
++++ b/packages/protocol/openapi.json
+@@ -10464,6 +10464,103 @@
+         }
+       }
+     },
++    "/api/experimental/fs/mkdir": {
++      "post": {
++        "tags": ["filesystem"],
++        "operationId": "experimental.fs.mkdir",
++        "parameters": [
++          {
++            "name": "location",
++            "in": "query",
++            "schema": {
++              "type": "object",
++              "properties": {
++                "directory": {
++                  "anyOf": [
++                    {
++                      "type": "string"
++                    },
++                    {
++                      "type": "null"
++                    }
++                  ],
++                  "description": "Absolute path of the directory."
++                }
++              },
++              "additionalProperties": false
++            },
++            "required": false,
++            "style": "deepObject",
++            "explode": true,
++            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
++          },
++          {
++            "name": "path",
++            "in": "query",
++            "schema": {
++              "type": "string"
++            },
++            "required": true,
++            "description": "An absolute path in the requested location's environment. Missing parent directories are created."
++          }
++        ],
++        "security": [],
++        "responses": {
++          "200": {
++            "description": "Success",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "object",
++                  "properties": {
++                    "location": {
++                      "$ref": "#/components/schemas/Location.PublicRef"
++                    },
++                    "data": {
++                      "$ref": "#/components/schemas/FileSystem.Mkdir"
++                    }
++                  },
++                  "required": ["location", "data"],
++                  "additionalProperties": false
++                }
++              }
++            }
++          },
++          "400": {
++            "description": "InvalidRequestError",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
++                }
++              }
++            }
++          },
++          "401": {
++            "description": "UnauthorizedError",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
++                }
++              }
++            }
++          },
++          "404": {
++            "description": "LocationNotFoundError",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
++                }
++              }
++            }
++          }
++        },
++        "description": "Create a directory at an absolute path in the requested location's environment, creating missing parent directories, and return the path. Unlike read, the target is not confined to the location. Experimental: may change without compatibility guarantees.",
++        "summary": "Create directory"
++      }
++    },
+     "/api/experimental/fs/watch": {
+       "post": {
+         "tags": ["filesystem"],
+@@ -22449,6 +22546,16 @@
+         "required": ["path", "type"],
+         "additionalProperties": false
+       },
++      "FileSystem.Mkdir": {
++        "type": "object",
++        "properties": {
++          "path": {
++            "$ref": "#/components/schemas/AbsolutePath"
++          }
++        },
++        "required": ["path"],
++        "additionalProperties": false
++      },
+       "FileSystem.Write": {
+         "type": "object",
+         "properties": {
+diff --git a/packages/protocol/src/groups/fs.ts b/packages/protocol/src/groups/fs.ts
+index 17882f80..aa2b7ea4 100644
+--- a/packages/protocol/src/groups/fs.ts
++++ b/packages/protocol/src/groups/fs.ts
+@@ -3,7 +3,7 @@ import { Location } from "@opencode/schema/location"
+ import { PositiveInt } from "@opencode/schema/schema"
+ import { Schema } from "effect"
+ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
+-import { FileNotFoundError, ServiceUnavailableError } from "../errors.js"
++import { FileNotFoundError, InvalidRequestError, ServiceUnavailableError } from "../errors.js"
+ import { LocationQuery, locationQueryOpenApi } from "./location.js"
+ 
+ const ListQuery = Schema.Struct({
+@@ -21,6 +21,13 @@ const WriteQuery = Schema.Struct({
+   }),
+ })
+ 
++const MkdirQuery = Schema.Struct({
++  ...LocationQuery.fields,
++  path: Schema.String.annotate({
++    description: "An absolute path in the requested location's environment. Missing parent directories are created.",
++  }),
++})
++
+ const WatchPayload = Schema.Struct({
+   path: Schema.String.annotate({ description: "A file path relative to the requested location." }),
+ })
+@@ -97,6 +104,22 @@ export const FileSystemGroup = HttpApiGroup.make("server.fs")
+         }),
+       ),
+   )
++  .add(
++    HttpApiEndpoint.post("fs.mkdir", "/api/experimental/fs/mkdir", {
++      query: MkdirQuery,
++      success: Location.response(FileSystem.Mkdir),
++      error: InvalidRequestError,
++    })
++      .annotateMerge(locationQueryOpenApi)
++      .annotateMerge(
++        OpenApi.annotations({
++          identifier: "experimental.fs.mkdir",
++          summary: "Create directory",
++          description:
++            "Create a directory at an absolute path in the requested location's environment, creating missing parent directories, and return the path. Unlike read, the target is not confined to the location. Experimental: may change without compatibility guarantees.",
++        }),
++      ),
++  )
+   .add(
+     HttpApiEndpoint.post("fs.watch", "/api/experimental/fs/watch", {
+       query: LocationQuery,
+diff --git a/packages/schema/src/filesystem.ts b/packages/schema/src/filesystem.ts
+index cb13d78d..5eafd133 100644
+--- a/packages/schema/src/filesystem.ts
++++ b/packages/schema/src/filesystem.ts
+@@ -46,3 +46,8 @@ export interface Write extends Schema.Schema.Type<typeof Write> {}
+ export const Write = Schema.Struct({
+   path: AbsolutePath,
+ }).annotate({ identifier: "FileSystem.Write" })
++
++export interface Mkdir extends Schema.Schema.Type<typeof Mkdir> {}
++export const Mkdir = Schema.Struct({
++  path: AbsolutePath,
++}).annotate({ identifier: "FileSystem.Mkdir" })
+diff --git a/packages/server/src/handlers/fs.ts b/packages/server/src/handlers/fs.ts
+index 7331ab37..55c4e9cd 100644
+--- a/packages/server/src/handlers/fs.ts
++++ b/packages/server/src/handlers/fs.ts
+@@ -3,7 +3,7 @@ import { FileSystem } from "@opencode/core/filesystem"
+ import { FileWatch } from "@opencode/core/filesystem/file-watch"
+ import { Location } from "@opencode/core/location"
+ import { RelativePath } from "@opencode/core/schema"
+-import { FileNotFoundError, ServiceUnavailableError } from "@opencode/protocol/errors"
++import { FileNotFoundError, InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
+ import { Effect, Option, Stream } from "effect"
+ import { type HttpServerRequest, HttpServerResponse } from "effect/http"
+ import { HttpApiBuilder } from "effect/http-api"
+@@ -65,6 +65,21 @@ export const FileSystemHandler = HttpApiBuilder.group(Api, "server.fs", (handler
+           }),
+         ),
+       )
++      .handle("fs.mkdir", (ctx) =>
++        response(
++          Effect.gen(function* () {
++            const environment = yield* Environment.Service
++            if (!environment.path.isAbsolute(ctx.query.path))
++              return yield* new InvalidRequestError({
++                message: "The folder path must be absolute",
++                field: "path",
++              })
++            const location = yield* Location.Service
++            const fs = yield* FileSystem.Service
++            return yield* fs.mkdir({ path: environment.path.resolve(location.directory, ctx.query.path) })
++          }),
++        ),
++      )
+       .handle("fs.watch", (ctx) =>
+         Effect.gen(function* () {
+           const environment = yield* Environment.Service
+diff --git a/packages/server/test/fs.test.ts b/packages/server/test/fs.test.ts
+index e6a71e75..4a0a9d14 100644
+--- a/packages/server/test/fs.test.ts
++++ b/packages/server/test/fs.test.ts
+@@ -6,6 +6,51 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
+ import { it } from "../../core/test/lib/effect"
+ import { startServer } from "./fixture/server"
+ 
++it.live(
++  "creates a folder with missing parents through the experimental mkdir route",
++  () =>
++    Effect.gen(function* () {
++      const tmp = yield* tmpdirScoped()
++      const current = path.join(tmp.path, "project")
++      yield* Effect.promise(() => fs.mkdir(current, { recursive: true }))
++      const server = yield* startServer(path.join(tmp.path, "config"))
++      const create = (target: string) =>
++        Effect.promise(async () => {
++          const url = new URL("/api/experimental/fs/mkdir", server.base)
++          url.searchParams.set("location[directory]", current)
++          url.searchParams.set("path", target)
++
++          return fetch(url, { method: "POST", headers: server.headers })
++        })
++      const target = path.join(current, "new", "nested")
++      const created = yield* create(target)
++      expect(created.status).toBe(200)
++      expect(yield* Effect.promise(() => created.json())).toMatchObject({
++        location: { directory: current },
++        data: { path: target },
++      })
++      expect((yield* Effect.promise(() => fs.stat(target))).isDirectory()).toBe(true)
++
++      // The picker can create a folder that already exists without failing.
++      expect((yield* create(target)).status).toBe(200)
++
++      // The endpoint is intentionally unconfined, so a new project can sit beside the current location.
++      const outside = path.join(tmp.path, "outside")
++      expect((yield* create(outside)).status).toBe(200)
++      expect((yield* Effect.promise(() => fs.stat(outside))).isDirectory()).toBe(true)
++
++      expect((yield* create("")).status).toBe(400)
++
++      const relative = yield* create("relative/folder")
++      expect(relative.status).toBe(400)
++      expect(yield* Effect.promise(() => relative.json())).toMatchObject({ _tag: "InvalidRequestError" })
++      expect(
++        yield* Effect.promise(() => fs.stat(path.join(current, "relative")).catch(() => undefined)),
++      ).toBeUndefined()
++    }),
++  15_000,
++)
++
+ it.live(
+   "browsing parents and siblings reuses the current Location and its MCP process",
+   () =>
