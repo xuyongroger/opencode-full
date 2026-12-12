@@ -8,8 +8,8 @@
 
 | 项 | 值 |
 | --- | --- |
-| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.5.1` / `:latest`（同一镜像，含「新建文件夹」功能补丁 + 无头浏览器） |
-| digest | `sha256:459472d1…`（run 48555824232 全绿；manifest 层合计约 910 MiB，latest 已随迁） |
+| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.5.1` / `:latest`（同一镜像，含「新建文件夹」功能补丁 + 无头浏览器 + 中文字体） |
+| digest | `sha256:c76860aa…`（run 48922679619 全绿；manifest 层合计约 919 MiB，latest 已随迁） |
 | 基础镜像 | `ghcr.io/anomalyco/opencode:<上游版本>`，继承其 `ENTRYPOINT ["opencode"]` |
 | 包可见性 | public，无需 `docker login` 即可拉取 |
 | 构建 | 手动触发 workflow（版本留空=跟随上游最新正式版；schedule 已注释，未开每日自动） |
@@ -65,7 +65,7 @@
 | --- | --- | --- |
 | 官方镜像 | 约 265 MiB（opencode 二进制独占 249 MiB） | — |
 | opencode-full 功能版（含编译链，无浏览器） | — | 615 MiB（2.4.5 实测） |
-| **opencode-full 功能版 + 无头浏览器（当前）** | — | **约 910 MiB**（2.5.1 manifest 层合计，无头 shell 层约 +290） |
+| **opencode-full 功能版 + 无头浏览器 + 中文字体（当前）** | — | **约 919 MiB**（2.5.1 manifest 层合计；字体层压缩后约 +9） |
 | opencode-full（`WITH_TOOLCHAIN=0`） | 约 425 MiB | — |
 
 大头：opencode 二进制层 118 + 编译链层 149 + node/python 运行时层 42（MiB，压缩后）。

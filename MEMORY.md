@@ -8,6 +8,7 @@
 
 - [2026-11-12] 决策 | 构建方案：GitHub Actions 云端探测上游 anomalyco/opencode 新 release → 仅 linux/amd64 构建 → 推 ghcr.io/xuyongroger/opencode-full（:<版本> + :latest）。schedule 注释关闭，只留手动 Run workflow。
 - [2026-11-12] 决策 | 版本探测不能用 /releases/latest（上游 latest 标记停在 1.19.x，且混有 process-daemon-*/vscode-* release），必须用 releases 列表 → 排除 draft/prerelease → grep 'vX.Y.Z' → sort -V 取最大。
+- [2026-12-12] 决策 | 镜像加 `font-wqy-zenhei`（16 MiB）进无头浏览器层：headless shell 默认闭包只带 font-opensans（纯拉丁），实测 `fc-list :lang=zh`=0、中文页面截图 414 字节空白；自检加 font-zh 非空门禁（20 项）。要全量 CJK 字形可换 font-noto-cjk（88 MiB，用户选了便宜的）。
 - [2026-12-10] 决策 | workflow 内置补丁自动前移：缺 `newfolder-v<本版>.patch` 时 CI 自动取最高旧版补丁 `git apply --3way`（浅克隆需先 `fetch --depth 1` 旧 tag 才有合并基 blob）→ diff --cached 生成新补丁 → 双验证 → 测试门禁全绿后回写 commit 到 main（permissions 已升 contents: write）；冲突则报错列文件、人工配方兜底。已用 2.4.5→2.4.6 场景本地演练，产物与人工版逐字节一致。今后上游换代说一句"推送编译"即可全自动。
 - [2026-11-12] 决策 | 编译链 make g++ python3-dev 默认启用（ARG WITH_TOOLCHAIN=1），传 0 可跳过；用户确认组件只需在 opencode 换代时随 apk 层重建刷新，不加 CACHE_BUST。
 - [2026-11-12] 决策 | 包可见性 public 由用户在网页端操作（PAT 无 Packages 写权限，API PATCH 一律 404）。
@@ -27,6 +28,7 @@
 
 ## 结论
 
+- [2026-12-12] 结论 | 中文字体版已上线：run 48922679619 全绿，digest c76860aa（919 MiB，latest 随迁）；构建期 font-zh 门禁（fc-list :lang=zh 非空）通过即证明镜像含文泉驿正黑，字体层压缩后仅 +9 MiB。
 - [2026-12-10] 结论 | v2.5.1 同步完成（run 48555824232，digest 459472d1，manifest 层合计约 910 MiB，latest 随迁，LABEL=2.5.1）；补丁由并行会话移植（710a622），本会话直用路径构建；另一会话还修了自动前移边界（ea7313a）。自动前移实战待 2.5.2+。
 - [2026-12-08] 结论 | opencode 模型目录按类型分视图：`/models` 与 `opencode models` **只列 chat 类型**（image 等非 chat 类型不会出现在选择器，flux 属预期）；查非 chat 模型用 `opencode api GET "/api/model?types=<类型>"`，可加 `location%5Bdirectory%5D=<目录>` 按项目目录求值；服务器 OpenAPI 全文在 `opencode api GET /openapi.json`（Model.Type 枚举、各端点参数都在里面，比文档全）。
 - [2026-12-08] 结论 | v2.4.6 同步完成 + 无头浏览器进主镜像（run 48013986902，digest 24fe8440，manifest 层合计约 908 MiB，latest 已随迁，LABEL image.version=2.4.6）；newfolder 补丁前移至 patches/newfolder-v2.4.6.patch（三方合并 16 文件零冲突，方法同 2.4.5 版）。run 19 失败为设计内拦截：上游发 2.4.6 而当时缺补丁。监控脚本坑：Actions runs API 返回 pretty-print 多行 JSON，按行 grep/sed 提取字段必失败，轮询脚本应整体匹配后改用 Code Mode fetch 判状态，别写脆弱 shell 解析。
