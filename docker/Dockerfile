@@ -56,8 +56,10 @@ RUN if [ "$WITH_TOOLCHAIN" = "1" ]; then \
 # 无头浏览器（web 登录 / 页面渲染 / CDP 调试）：Alpine 官方拆分的 chrome-headless-shell，
 # 与 chromium 同源编译、专供 puppeteer/playwright 无头驱动，比完整版省 114 MiB。
 # 已知限制：无 GUI（不能 xvfb headed）、不支持浏览器扩展。
+# font-wqy-zenhei（文泉驿正黑，装机 16 MiB）：不加的话截图/PDF 里中文全是空白方块
+# （默认闭包只带 Open Sans，纯拉丁字形）。要更全的字形可换 font-noto-cjk（88 MiB）。
 # hadolint ignore=DL3018
-RUN apk add --no-cache chromium-headless-shell && rm -rf /var/cache/apk/*
+RUN apk add --no-cache chromium-headless-shell font-wqy-zenhei && rm -rf /var/cache/apk/*
 
 # puppeteer/playwright 只当驱动用：跳过它们自带的 glibc 浏览器下载（musl 上跑不了），
 # puppeteer 默认用系统 shell；playwright 需 launch({ executablePath: '/usr/bin/chromium-headless-shell' })
@@ -114,6 +116,8 @@ RUN set -eu; \
     echo "patch    : $(patch --version | head -1)"; \
     echo "browser  : $( { chromium-headless-shell --version 2>&1 || true; } | head -1)"; \
     chromium-headless-shell --no-sandbox --disable-gpu --dump-dom about:blank 2>/dev/null | grep -q '<html'; \
+    echo "font-zh  : $(fc-list :lang=zh | head -1)"; \
+    [ -n "$(fc-list :lang=zh)" ] || { echo "缺少中文字体，截图中文会渲染为空白方块"; exit 1; }; \
     echo "date     : $(date)"; \
     [ "$(date +%Z)" = "CST" ]
 

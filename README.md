@@ -31,7 +31,7 @@
 | 时区 | ❌ 无 tzdata，永远 UTC | ✅ tzdata + `ENV TZ=Asia/Shanghai`，`date` 输出 CST |
 | 排查工具（curl/jq/htop/ps/dig…） | 基本没有 | ✅ 见下表 |
 
-## 新增组件清单（37 个 apk 包 + 配置）
+## 新增组件清单（38 个 apk 包 + 配置）
 
 **层 1 · 基础能力与 GNU 兼容层**（顶替 busybox applet，直接影响 agent 生成的命令能否跑通）
 
@@ -49,14 +49,15 @@
 （自动带入 gcc、musl-dev、libstdc++-dev、binutils、libgomp）
 
 **层 4 · 无头浏览器**：`chromium-headless-shell` 158（Alpine 官方拆分的 chrome-headless-shell，
-装机闭包约 308 MiB，比完整版省 114 MiB）。配套 `ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-headless-shell`
+装机闭包约 308 MiB，比完整版省 114 MiB）+ `font-wqy-zenhei` 文泉驿正黑（16 MiB，缺它截图中文全是空白方块）。
+配套 `ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-headless-shell`
 与跳过下载变量（puppeteer/playwright 自带的是 glibc 构建，musl 上跑不了）。用法：
 `npm i puppeteer-core` 直接用；playwright 需 `launch({ executablePath: '/usr/bin/chromium-headless-shell' })`。
 构建自检含真实冒烟：`--dump-dom about:blank` 必须渲染出 `<html`。
 
 **非包类改动**：`ENV TZ=Asia/Shanghai`（须在 RUN 之前，musl 下 TZ 为空会退回 UTC）+ `/etc/localtime`；
 `SHELL` 开 pipefail；`ARG BASE_IMAGE`/`OPENCODE_VERSION`/`WITH_TOOLCHAIN`；OCI `LABEL`；
-**构建期 18 项自检**（任一项失败即构建失败，不会推出"以为装好了"的镜像）。
+**构建期 20 项自检**（任一项失败即构建失败，不会推出"以为装好了"的镜像）。
 
 ## 体积
 
