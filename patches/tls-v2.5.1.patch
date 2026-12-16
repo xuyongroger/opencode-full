@@ -1,0 +1,209 @@
+diff --git a/packages/cli/src/commands/commands.ts b/packages/cli/src/commands/commands.ts
+index 3f928206..ea8f1f15 100644
+--- a/packages/cli/src/commands/commands.ts
++++ b/packages/cli/src/commands/commands.ts
+@@ -644,6 +644,16 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
+           Flag.withDescription("Additional allowed CORS origin (repeat for multiple origins)"),
+           Flag.atLeast(0),
+         ),
++        tlsCert: Flag.String("tls-cert").pipe(
++          Flag.withSchema(Schema.NonEmptyString),
++          Flag.withDescription("PEM certificate file (chain first) to serve HTTPS with; requires --tls-key"),
++          Flag.optional,
++        ),
++        tlsKey: Flag.String("tls-key").pipe(
++          Flag.withSchema(Schema.NonEmptyString),
++          Flag.withDescription("PEM private key file to serve HTTPS with; requires --tls-cert"),
++          Flag.optional,
++        ),
+         service: Flag.Boolean("service").pipe(Flag.withDefault(false)),
+         stdio: Flag.Boolean("stdio").pipe(Flag.withDefault(false)),
+       },
+diff --git a/packages/cli/src/commands/handlers/serve.ts b/packages/cli/src/commands/handlers/serve.ts
+index 5e1337a1..35759a6e 100644
+--- a/packages/cli/src/commands/handlers/serve.ts
++++ b/packages/cli/src/commands/handlers/serve.ts
+@@ -7,11 +7,16 @@ export default Runtime.handler(
+   Commands.commands.serve,
+   Effect.fnUntraced(function* (input) {
+     if (input.service && input.stdio) return yield* Effect.fail(new Error("--service and --stdio cannot be combined"))
++    const cert = Option.getOrUndefined(input.tlsCert)
++    const key = Option.getOrUndefined(input.tlsKey)
++    if ((cert === undefined) !== (key === undefined))
++      return yield* Effect.fail(new Error("--tls-cert and --tls-key must be provided together"))
+     return yield* ServerProcess.run({
+       mode: input.service ? "service" : input.stdio ? "stdio" : "default",
+       hostname: Option.getOrUndefined(input.hostname),
+       port: Option.getOrUndefined(input.port),
+       cors: input.cors.length > 0 ? input.cors : undefined,
++      tls: cert !== undefined && key !== undefined ? { cert, key } : undefined,
+     })
+   }),
+ )
+diff --git a/packages/cli/src/server-process.ts b/packages/cli/src/server-process.ts
+index b3728512..bcf1250f 100644
+--- a/packages/cli/src/server-process.ts
++++ b/packages/cli/src/server-process.ts
+@@ -27,6 +27,15 @@ export type Options = {
+   readonly hostname?: string
+   readonly port?: number
+   readonly cors?: readonly string[]
++  /** Serves HTTPS with this PEM material; falls back to OPENCODE_TLS_CERT / OPENCODE_TLS_KEY. */
++  readonly tls?: { readonly cert: string; readonly key: string }
++}
++
++function environmentTLS() {
++  const cert = process.env.OPENCODE_TLS_CERT
++  const key = process.env.OPENCODE_TLS_KEY
++  if (cert === undefined || key === undefined) return undefined
++  return { cert, key }
+ }
+ 
+ // The process effect lives until server shutdown; tracing it would parent every request to one process-lifetime trace.
+@@ -78,6 +87,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
+       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
+       // Desktop can launch the service directly without injecting its saved environment.
+       Object.assign(process.env, ServiceConfig.processEnv(config.env))
++      const tls = options.tls ?? environmentTLS()
+       // Keep a package-manager or curl install replaceable while the service runs; Desktop updates its own copy.
+       if (options.mode === "service" && process.platform === "win32" && RetainedImage.installed(global.home))
+         yield* RetainedImage.retain(global.cache, "service")
+@@ -108,6 +118,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
+           hostname,
+           port,
+           cors: options.cors ?? config.cors,
++          tls,
+           password,
+           pty: { handoff },
+           simulation: truthy(process.env.OPENCODE_SIMULATE),
+@@ -161,6 +172,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
+                   return yield* ServiceRegistration.register({
+                     address,
+                     password,
++                    secure: tls !== undefined,
+                     id: instanceID,
+                     file: registrationFile,
+                     shutdown,
+@@ -223,7 +235,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
+               }),
+             )
+       }
+-      const url = HttpServer.formatAddress(server.address)
++      const url = listenerURL(server.address, tls !== undefined)
+       console.log(options.mode === "stdio" ? JSON.stringify({ url }) : `server listening on ${url}`)
+       if (foreground && !environmentPassword) console.log(`server password ${password}`)
+       return yield* options.mode === "service"
+@@ -239,6 +251,11 @@ function serviceURL(hostname: string, port: number) {
+   return `http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${port}`
+ }
+ 
++function listenerURL(address: NetAddress.SocketAddress, secure: boolean) {
++  const url = HttpServer.formatAddress(address)
++  return secure ? url.replace(/^http:/, "https:") : url
++}
++
+ function truthy(value?: string) {
+   return value === "1" || value?.toLowerCase() === "true"
+ }
+diff --git a/packages/cli/src/services/service-registration.ts b/packages/cli/src/services/service-registration.ts
+index c80936ba..c7ae6e22 100644
+--- a/packages/cli/src/services/service-registration.ts
++++ b/packages/cli/src/services/service-registration.ts
+@@ -14,6 +14,8 @@ const decodeInfo = Schema.decodeUnknownEffect(infoJson)
+ export const register = Effect.fnUntraced(function* (options: {
+   readonly address: NetAddress.SocketAddress
+   readonly password: string
++  /** Written into the registration URL scheme so clients use https against a TLS listener. */
++  readonly secure?: boolean
+   readonly id: string
+   readonly file: string
+   readonly shutdown: Effect.Effect<void>
+@@ -25,7 +27,9 @@ export const register = Effect.fnUntraced(function* (options: {
+   const info = {
+     id: options.id,
+     version: OPENCODE_VERSION,
+-    url: HttpServer.formatAddress(options.address),
++    url: options.secure
++      ? HttpServer.formatAddress(options.address).replace(/^http:/, "https:")
++      : HttpServer.formatAddress(options.address),
+     pid: process.pid,
+     password: options.password,
+   }
+diff --git a/packages/server/src/options.ts b/packages/server/src/options.ts
+index 57e39b9e..8f72a778 100644
+--- a/packages/server/src/options.ts
++++ b/packages/server/src/options.ts
+@@ -62,6 +62,13 @@ const HttpListenerOptions = Schema.Struct({
+   port: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(65_535))),
+   password: Schema.optional(Schema.String),
+   cors: Schema.optional(Schema.Array(Schema.String)),
++  /** Serves the listener over HTTPS with this PEM material instead of plaintext HTTP. */
++  tls: Schema.optional(
++    Schema.Struct({
++      cert: Schema.String,
++      key: Schema.String,
++    }),
++  ),
+ })
+ 
+ export const ServerOptions = Schema.Struct({
+diff --git a/packages/server/src/process.ts b/packages/server/src/process.ts
+index b9940622..c17288b9 100644
+--- a/packages/server/src/process.ts
++++ b/packages/server/src/process.ts
+@@ -18,6 +18,8 @@ import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "
+ import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
+ import { NetAddress } from "effect/net"
+ import { createServer } from "node:http"
++import { createServer as createSecureServer } from "node:https"
++import { readFileSync } from "node:fs"
+ import { ServerAuth } from "./auth"
+ import { isAllowedCorsOrigin } from "./cors"
+ import { machinesEnabled } from "./handlers/machine"
+@@ -65,12 +67,12 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
+   const port = Option.fromNullishOr(options.port)
+   const shutdown = yield* Latch.make()
+   const status = yield* Status.make()
+-  const bound = yield* listen({ hostname, port })
++  const bound = yield* listen({ hostname, port, tls: options.tls })
+   const localURLs = () => {
+     const address = bound.server.address()
+     if (address === null || typeof address === "string") return []
+     const host = address.family === "IPv6" ? `[${address.address}]` : address.address
+-    return ServerInfo.connectionURLs(`http://${host}:${address.port}`, hostname)
++    return ServerInfo.connectionURLs(`${options.tls ? "https" : "http"}://${host}:${address.port}`, hostname)
+   }
+   const urls = () => [...localURLs(), ...(remoteURLs?.() ?? [])]
+   const application = yield* Ref.make(Option.none<App>())
+@@ -179,20 +181,26 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
+   return yield* Effect.raceFirst(boot, shutdown.await.pipe(Effect.andThen(Effect.interrupt)))
+ })
+ 
+-function listen(options: { readonly hostname: string; readonly port: Option.Option<number> }) {
+-  if (Option.isSome(options.port)) return bind(options.hostname, options.port.value)
++function listen(options: {
++  readonly hostname: string
++  readonly port: Option.Option<number>
++  readonly tls?: { readonly cert: string; readonly key: string }
++}) {
++  if (Option.isSome(options.port)) return bind(options.hostname, options.port.value, options.tls)
+   const next = (port: number): ReturnType<typeof bind> =>
+-    bind(options.hostname, port).pipe(
++    bind(options.hostname, port, options.tls).pipe(
+       Effect.catch((error) => (port < 65_535 && addressInUse(error) ? next(port + 1) : Effect.fail(error))),
+     )
+   return next(4096)
+ }
+ 
+-function bind(hostname: string, port: number) {
++function bind(hostname: string, port: number, tls?: { readonly cert: string; readonly key: string }) {
+   return Effect.gen(function* () {
+     const parentScope = yield* Scope.Scope
+     const serverScope = yield* Scope.fork(parentScope)
+-    const server = createServer()
++    const server = tls
++      ? createSecureServer({ cert: readFileSync(tls.cert), key: readFileSync(tls.key) })
++      : createServer()
+     return yield* Effect.gen(function* () {
+       const http = yield* NodeHttpServer.make(() => server, { port, host: hostname })
+       yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()))

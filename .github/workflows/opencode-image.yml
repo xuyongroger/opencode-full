@@ -4,11 +4,12 @@ name: build-opencode-full-image
 # （git / bash / curl / tzdata / node / npm / python）的镜像并推到 GHCR。
 # 版本没变化就跳过，不浪费 Actions 分钟。
 #
-# 功能补丁（默认开启）：勾选 newfolder 时，云端会检出上游对应 tag 源码、应用
-# patches/newfolder-v<X.Y.Z>.patch（目录选择器「新建文件夹」，改编自 PR #66991），
+# 功能补丁（默认开启）：勾选 newfolder / tls 时，云端会检出上游对应 tag 源码、按序应用
+# patches/<系列>-v<X.Y.Z>.patch（newfolder=目录选择器「新建文件夹」，改编自 PR #66991；
+# tls=serve 原生 HTTPS 支持，上游 issue #67914 的本地实现），
 # 用上游自身构建流程编译 linux-x64 musl 二进制，覆盖官方镜像内的二进制。
-# 补丁按版本命名：上游换代后若缺当前版本补丁，CI 自动从现存最高版本补丁三方合并
-# 前移（git apply --3way）并双验证，照常构建；测试门禁全绿后把新补丁 commit 回 main。
+# 补丁按系列+版本命名：上游换代后若缺当前版本补丁，CI 自动从该系列现存最高版本补丁三方
+# 合并前移（git apply --3way）并双验证，照常构建；测试门禁全绿后把新补丁 commit 回 main。
 # 合并出现冲突则报错叫停（无法自动决策），需人工解冲突后按 README 重新生成。
 #
 # 目标架构：仅 linux/amd64（x86_64），不构建 arm64，因此无需 QEMU。
@@ -30,6 +31,10 @@ on:
         default: false
       newfolder:
         description: "应用「新建文件夹」功能补丁（缺本版补丁时自动从现存最高旧版补丁三方合并前移）"
+        type: boolean
+        default: true
+      tls:
+        description: "应用 serve 原生 HTTPS（--tls-cert/--tls-key + OPENCODE_TLS_CERT/KEY）补丁"
         type: boolean
         default: true
 
@@ -111,7 +116,7 @@ jobs:
           echo "image=${image}" >> "$GITHUB_OUTPUT"
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
-      # ---------- 功能构建：上游源码 + 补丁 + 编译（newfolder 勾选时执行） ----------
+      # ---------- 功能构建：上游源码 + 补丁 + 编译（勾选任一功能补丁时执行） ----------
 
       - name: 检出上游源码（功能构建）
         if: steps.ver.outputs.skip != 'true' && inputs.newfolder
@@ -122,70 +127,97 @@ jobs:
           path: upstream
           persist-credentials: false
 
-      - name: 应用新建文件夹补丁（缺本版时自动从旧版补丁前移）
-        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+      - name: 应用功能补丁（newfolder / tls；缺本版时自动从旧版补丁前移）
+        if: steps.ver.outputs.skip != 'true' && (inputs.newfolder || inputs.tls)
         id: newpatch
         env:
           V: ${{ steps.ver.outputs.version }}
+          WANT_NEWFOLDER: ${{ inputs.newfolder }}
+          WANT_TLS: ${{ inputs.tls }}
         run: |
           set -euo pipefail
-          patch="patches/newfolder-v${V}.patch"
-          if [ -f "${patch}" ]; then
-            # 干净 tag 检出必须能干净应用；任何冲突都直接失败，绝不静默丢功能
-            git -C upstream apply -v "${GITHUB_WORKSPACE}/${patch}"
-            echo "source=existing" >> "$GITHUB_OUTPUT"
-          else
-            # 自动前移：取现存最高版本补丁作为起点，三方合并到新 tag。
+          families=""
+          [ "${WANT_NEWFOLDER}" = "true" ] && families="${families} newfolder"
+          [ "${WANT_TLS}" = "true" ] && families="${families} tls"
+          head_sha=$(git -C upstream rev-parse HEAD)
+          autoported=""
+          details=""
+          # 阶段 1：需要前移的系列逐个在「干净新 tag 基线」上生成新补丁，
+          # 保证每个系列的补丁内容互不掺入对方家族的改动。
+          for fam in ${families}; do
+            patch="patches/${fam}-v${V}.patch"
+            [ -f "${patch}" ] && continue
+            # 基线隔离：每个系列的前移都必须从干净新 tag 树开始（上一系列的验证
+            # 可能已把它的补丁留在工作树里），否则捕获的新补丁会掺入别的系列改动。
+            git -C upstream reset -q --hard "${head_sha}"
+            git -C upstream clean -qfd
+            prev=$( { ls patches/${fam}-v*.patch 2>/dev/null || true; } \
+                   | sed -E "s#.*${fam}-v##; s#\.patch\$##" | sort -V | tail -1)
+            case "${prev}" in
+              ""|"${V}") echo "::error::没有可用的 ${fam} 补丁（v${V} 不存在且无旧版可前移），请人工生成或取消该勾选"; exit 1 ;;
+            esac
+            echo "缺 ${fam} v${V} 补丁，尝试从 v${prev} 自动前移（三方合并）..."
+            # 上游检出是 shallow 单 tag，补取旧 tag（depth 1 即含该 tag 全部 blob，--3way 要用）
+            git -C upstream fetch -q --depth 1 origin "refs/tags/v${prev}:refs/tags/v${prev}"
             # 原理（与人工配方一致，见 README）：补丁 index 行记录旧版 blob，
             # --3way 以上一版 tag 为 base、新 tag 为 ours、旧补丁应用态为 theirs 自动合并；
             # 上游没动的文件直接干净套用，动过的文件由 git 自动合并，真冲突才失败。
-            prev=$( { ls patches/newfolder-v*.patch 2>/dev/null || true; } \
-                   | sed -E 's#.*newfolder-v##; s#\.patch$##' | sort -V | tail -1)
-            case "${prev}" in
-              ""|"${V}") echo "::error::没有可用补丁（v${V} 不存在且无旧版可前移），请人工生成或取消 newfolder 勾选"; exit 1 ;;
-            esac
-            echo "缺 v${V} 补丁，尝试从 v${prev} 自动前移（三方合并）..."
-            # 上游检出是 shallow 单 tag，补取旧 tag（depth 1 即含该 tag 全部 blob，--3way 要用）
-            git -C upstream fetch -q --depth 1 origin "refs/tags/v${prev}:refs/tags/v${prev}"
-            head_sha=$(git -C upstream rev-parse HEAD)
-            if ! git -C upstream apply --3way "${GITHUB_WORKSPACE}/patches/newfolder-v${prev}.patch"; then
-              echo "::error::自动前移 v${prev}→v${V} 出现冲突（上游改到了补丁覆盖的代码），需人工解冲突后按 README 重新生成。未合并文件："
+            if ! git -C upstream apply --3way "${GITHUB_WORKSPACE}/patches/${fam}-v${prev}.patch"; then
+              echo "::error::${fam} 自动前移 v${prev}→v${V} 出现冲突（上游改到了补丁覆盖的代码），需人工解冲突后按 README 重新生成。未合并文件："
               git -C upstream diff --name-only --diff-filter=U || true
               exit 1
             fi
             git -C upstream add -A
-            git -C upstream diff --cached > "/tmp/newfolder-v${V}.patch"
-            [ -s "/tmp/newfolder-v${V}.patch" ] || { echo "::error::前移生成的补丁为空，异常"; exit 1; }
+            git -C upstream diff --cached > "/tmp/${fam}-v${V}.patch"
+            [ -s "/tmp/${fam}-v${V}.patch" ] || { echo "::error::前移生成的补丁为空，异常"; exit 1; }
             # 双验证：回到干净 v${V} 树，apply --check 必须过，且真实应用结果与补丁逐字节一致
             git -C upstream reset -q --hard "${head_sha}"
             git -C upstream clean -qfd
-            git -C upstream apply --check "/tmp/newfolder-v${V}.patch"
-            git -C upstream apply "/tmp/newfolder-v${V}.patch"
-            diff <(git -C upstream diff HEAD) "/tmp/newfolder-v${V}.patch" > /dev/null \
+            git -C upstream apply --check "/tmp/${fam}-v${V}.patch"
+            git -C upstream apply "/tmp/${fam}-v${V}.patch"
+            diff <(git -C upstream diff HEAD) "/tmp/${fam}-v${V}.patch" > /dev/null \
               || { echo "::error::前移补丁复验不一致，拒绝使用"; exit 1; }
-            cp "/tmp/newfolder-v${V}.patch" "${GITHUB_WORKSPACE}/${patch}"
-            echo "source=autoported" >> "$GITHUB_OUTPUT"
-            echo "prev=${prev}" >> "$GITHUB_OUTPUT"
+            cp "/tmp/${fam}-v${V}.patch" "${GITHUB_WORKSPACE}/${patch}"
+            autoported="${autoported} ${fam}"
+            details="${details}${fam}:v${prev}→v${V}；"
             echo "自动前移成功：${patch}（基于 v${prev}，双验证通过）"
-          fi
-          # 基础 sanity：确认关键改动落位
-          grep -q 'experimental/fs/mkdir' upstream/packages/protocol/openapi.json
-          grep -q 'FileSystem.mkdir' upstream/packages/core/src/filesystem.ts
+          done
+          # 阶段 2：从干净基线按固定顺序（newfolder → tls）应用全部勾选系列的补丁。
+          # 两者对上游改动零交集（已验证双向可联合应用），顺序只为 CI 与本地可复现。
+          git -C upstream reset -q --hard "${head_sha}"
+          git -C upstream clean -qfd
+          for fam in ${families}; do
+            git -C upstream apply "${GITHUB_WORKSPACE}/patches/${fam}-v${V}.patch"
+            # 基础 sanity：确认该系列关键改动落位
+            case "${fam}" in
+              newfolder)
+                grep -q 'experimental/fs/mkdir' upstream/packages/protocol/openapi.json
+                grep -q 'FileSystem.mkdir' upstream/packages/core/src/filesystem.ts
+                ;;
+              tls)
+                grep -q 'createSecureServer' upstream/packages/server/src/process.ts
+                grep -q 'OPENCODE_TLS_CERT' upstream/packages/cli/src/server-process.ts
+                ;;
+            esac
+            echo "已应用 ${fam} 补丁（v${V}）"
+          done
+          echo "autoported=${autoported# }" >> "$GITHUB_OUTPUT"
+          echo "details=${details%；}" >> "$GITHUB_OUTPUT"
 
       - name: 设置 Node
-        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        if: steps.ver.outputs.skip != 'true' && (inputs.newfolder || inputs.tls)
         uses: actions/setup-node@v4
         with:
           node-version: "24"
 
       - name: 设置 Bun
-        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        if: steps.ver.outputs.skip != 'true' && (inputs.newfolder || inputs.tls)
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.4"   # 上游 package.json 的 packageManager 钉版
 
       - name: 安装依赖与 models 快照
-        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        if: steps.ver.outputs.skip != 'true' && (inputs.newfolder || inputs.tls)
         working-directory: upstream
         env:
           GH_TOKEN: ${{ github.token }}   # 提升 Bun release 元数据请求限额
@@ -202,7 +234,7 @@ jobs:
           git add -A packages/client
 
       - name: 补丁测试（上游单测 + 生成文件校验 + 类型检查）
-        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        if: steps.ver.outputs.skip != 'true' && (inputs.newfolder || inputs.tls)
         working-directory: upstream
         env:
           GH_TOKEN: ${{ github.token }}
@@ -224,30 +256,32 @@ jobs:
           # 二者都必须与各自生成器输出逐字节一致
           (cd packages/protocol && bun run check:generated)
           (cd packages/client && bun run check:generated)
-          # 类型检查覆盖手工解冲突所在包及其依赖闭包
+          # 类型检查覆盖手工解冲突所在包及其依赖闭包（tls 补丁改了 @opencode/cli 的 serve 穿线）
           bun turbo typecheck --concurrency=3 \
             --filter=@opencode/core --filter=@opencode/server --filter=@opencode/app \
-            --filter=@opencode/protocol --filter=@opencode/schema --filter=@opencode/client
+            --filter=@opencode/protocol --filter=@opencode/schema --filter=@opencode/client \
+            --filter=@opencode/cli
 
       - name: 回写自动前移的补丁到仓库
-        # 只有本轮是自动前移才回写；且必须放在补丁测试全绿之后，坏补丁绝不入库
-        if: steps.ver.outputs.skip != 'true' && inputs.newfolder && steps.newpatch.outputs.source == 'autoported'
+        # 只有本轮有自动前移才回写；且必须放在补丁测试全绿之后，坏补丁绝不入库
+        if: steps.ver.outputs.skip != 'true' && (inputs.newfolder || inputs.tls) && steps.newpatch.outputs.autoported != ''
         env:
           V: ${{ steps.ver.outputs.version }}
-          PREV: ${{ steps.newpatch.outputs.prev }}
+          DETAILS: ${{ steps.newpatch.outputs.details }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "patches/newfolder-v${V}.patch"
-          git commit -q -m "patches: newfolder 自动前移至 v${V}（基于 v${PREV}，CI 三方合并+双验证）"
+          git add patches/
+          git diff --cached --quiet && { echo "没有新增补丁文件（异常）"; exit 1; }
+          git commit -q -m "patches: ${DETAILS} 自动前移至 v${V}（CI 三方合并+双验证）"
           # main 可能已有并发新提交，推不上就只警告：本次构建用的是工作区里的补丁，不受影响，
           # 顶多下次构建再前移一次（幂等）。
           git push -q origin "HEAD:main" \
             || echo "::warning::补丁回写 push 失败（并发推送？），不影响本次构建；下次运行会自动重新前移"
 
       - name: 构建 opencode 二进制（linux-x64 baseline-musl）
-        if: steps.ver.outputs.skip != 'true' && inputs.newfolder
+        if: steps.ver.outputs.skip != 'true' && (inputs.newfolder || inputs.tls)
         env:
           V: ${{ steps.ver.outputs.version }}
           GH_TOKEN: ${{ github.token }}
@@ -361,13 +395,64 @@ jobs:
             *) echo "::error::镜像内版本 ${v} 与目标 ${V} 不符"; exit 1 ;;
           esac
 
+      - name: 功能补丁自检（HTTPS/TLS）
+        if: steps.ver.outputs.skip != 'true' && inputs.tls
+        env:
+          IMAGE: ${{ steps.ver.outputs.image }}
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          # TLS 门禁在 runner 上生成自签证书（Alpine 镜像里没有 openssl CLI），
+          # 证书卷挂载进容器，模拟真实部署里用户挂自己证书文件的用法；
+          # curl -k 仅针对自签测试证书，用户正式证书走完整校验。
+          certdir=$(mktemp -d)
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "${certdir}/key.pem" -out "${certdir}/cert.pem" \
+            -days 1 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" 2>/dev/null
+          docker run --rm --platform linux/amd64 \
+            -v "${certdir}:/certs:ro" -e OPENCODE_PASSWORD=selftest-pass --entrypoint sh "${IMAGE}:${V}" -c \
+            'set -eu
+             grep -qa "OPENCODE_TLS_CERT" /usr/local/bin/opencode && echo "二进制含 TLS 支持 ✓"
+             # 1) --tls-cert/--tls-key 起 https serve
+             opencode serve --hostname 127.0.0.1 --port 4096 --tls-cert /certs/cert.pem --tls-key /certs/key.pem >/tmp/serve.log 2>&1 &
+             pid=$!
+             i=0
+             until curl -skf -u "opencode:${OPENCODE_PASSWORD}" https://127.0.0.1:4096/api/info >/tmp/https-resp; do
+               i=$((i+1))
+               if [ "$i" -ge 60 ]; then echo "https serve 启动或请求失败："; cat /tmp/serve.log; exit 1; fi
+               sleep 1
+             done
+             echo "https /api/info ✓: $(head -c 120 /tmp/https-resp)"
+             if curl -s -m 5 http://127.0.0.1:4096/api/info >/dev/null 2>&1; then
+               echo "TLS 模式下明文 http 竟然能通，异常"; exit 1
+             fi
+             echo "同端口明文 http 被拒 ✓"
+             kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
+             # 2) OPENCODE_TLS_CERT / OPENCODE_TLS_KEY 环境变量兜底（不加 flag）
+             OPENCODE_TLS_CERT=/certs/cert.pem OPENCODE_TLS_KEY=/certs/key.pem \
+               opencode serve --hostname 127.0.0.1 --port 4097 >/tmp/serve2.log 2>&1 &
+             pid2=$!
+             i=0
+             until curl -skf -u "opencode:${OPENCODE_PASSWORD}" https://127.0.0.1:4097/api/info >/dev/null; do
+               i=$((i+1))
+               if [ "$i" -ge 60 ]; then echo "env 兜底 https serve 失败："; cat /tmp/serve2.log; exit 1; fi
+               sleep 1
+             done
+             echo "OPENCODE_TLS_CERT/KEY 环境变量兜底 ✓"
+             kill $pid2 2>/dev/null || true'
+
       - name: 写入运行摘要
         if: steps.ver.outputs.skip != 'true'
         env:
           IMAGE: ${{ steps.ver.outputs.image }}
           V: ${{ steps.ver.outputs.version }}
-          FEATURE: ${{ inputs.newfolder && '（含「新建文件夹」功能补丁）' || '' }}
+          WANT_NEWFOLDER: ${{ inputs.newfolder }}
+          WANT_TLS: ${{ inputs.tls }}
         run: |
+          set -euo pipefail
+          feature=""
+          [ "${WANT_NEWFOLDER}" = "true" ] && feature="${feature}+新建文件夹"
+          [ "${WANT_TLS}" = "true" ] && feature="${feature}+原生HTTPS"
+          FEATURE="${feature:+（含${feature#+}功能补丁）}"
           {
             echo "## ${IMAGE}:${V} 已推送${FEATURE}"
             echo ""
