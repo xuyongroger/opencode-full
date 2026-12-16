@@ -197,7 +197,6 @@ jobs:
               tls)
                 grep -q 'createSecureServer' upstream/packages/server/src/process.ts
                 grep -q 'OPENCODE_TLS_CERT' upstream/packages/cli/src/server-process.ts
-                grep -q 'tls-port' upstream/packages/cli/src/commands/commands.ts
                 ;;
             esac
             echo "已应用 ${fam} 补丁（v${V}）"
@@ -439,20 +438,7 @@ jobs:
                sleep 1
              done
              echo "OPENCODE_TLS_CERT/KEY 环境变量兜底 ✓"
-             kill $pid2 2>/dev/null || true; wait $pid2 2>/dev/null || true
-             # 3) 双监听：主端口明文 http（内网直连）+ --tls-port https（外网隧道入口）
-             opencode serve --hostname 127.0.0.1 --port 4096 --tls-cert /certs/cert.pem \
-               --tls-key /certs/key.pem --tls-port 4097 >/tmp/serve3.log 2>&1 &
-             pid3=$!
-             i=0
-             until curl -sf -u "opencode:${OPENCODE_PASSWORD}" http://127.0.0.1:4096/api/info >/dev/null \
-               && curl -skf -u "opencode:${OPENCODE_PASSWORD}" https://127.0.0.1:4097/api/info >/dev/null; do
-               i=$((i+1))
-               if [ "$i" -ge 60 ]; then echo "双监听 serve 失败："; cat /tmp/serve3.log; exit 1; fi
-               sleep 1
-             done
-             echo "双监听：主端口 http（内网）+ tls-port https（外网）✓"
-             kill $pid3 2>/dev/null || true'
+             kill $pid2 2>/dev/null || true'
 
       - name: 写入运行摘要
         if: steps.ver.outputs.skip != 'true'

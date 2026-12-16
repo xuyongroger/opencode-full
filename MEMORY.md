@@ -8,7 +8,7 @@
 
 - [2026-11-12] 决策 | 构建方案：GitHub Actions 云端探测上游 anomalyco/opencode 新 release → 仅 linux/amd64 构建 → 推 ghcr.io/xuyongroger/opencode-full（:<版本> + :latest）。schedule 注释关闭，只留手动 Run workflow。
 - [2026-11-12] 决策 | 版本探测不能用 /releases/latest（上游 latest 标记停在 1.19.x，且混有 process-daemon-*/vscode-* release），必须用 releases 列表 → 排除 draft/prerelease → grep 'vX.Y.Z' → sort -V 取最大。
-- [2026-12-16] 决策 | serve 原生 TLS 补丁系列落地（v2 含双监听）：`patches/tls-v2.5.1.patch`（6 文件：`packages/server/src/process.ts` bind() 有证书时走 node:https createSecureServer；CLI `serve --tls-cert/--tls-key` 成对校验 + `--tls-port`；`OPENCODE_TLS_CERT/KEY/PORT` env 兜底在 server-process.ts；URL scheme 三处联动 https）。**双监听语义**：`--tls-port`≠主端口时主端口保持明文 http（内网直连）、tls-port 专职 https（外网花生壳映射目标），同进程同鉴权；`--tls-port`==主端口=单口纯 https（缺省即此）。默认关闭零影响。workflow 加 `tls` 勾选（默认开），打补丁步骤重构为 newfolder/tls 双系列循环：阶段1 各系列在干净基线上独立前移（循环顶部强制 reset 防补丁互掺，已演练）、阶段2 按序 apply + 分系列 sanity grep；回写 commit 泛化为全家族。上游 #67914 合并后删 tls 补丁退役。
+- [2026-12-16] 决策 | serve 原生 TLS 补丁系列落地（单监听）：`patches/tls-v2.5.1.patch`（6 文件：`packages/server/src/process.ts` bind() 有证书时走 node:https createSecureServer；CLI `serve --tls-cert/--tls-key` 成对校验；`OPENCODE_TLS_CERT/KEY` env 兜底在 server-process.ts；listening 日志/localURLs/service 注册文件三处 URL scheme 联动 https）。中途曾实现 `--tls-port` 双监听（主端口留 http 给内网），同日按用户要求**整体回退**，补丁/workflow/README 已恢复单监听纯 https 形态（与首验 run 49795835739 补丁内容逐字节一致），双监听代码不再存在于二进制。默认关闭零影响。workflow 加 `tls` 勾选（默认开），打补丁步骤重构为 newfolder/tls 双系列循环：阶段1 各系列在干净基线上独立前移（循环顶部强制 reset 防补丁互掺，已演练）、阶段2 按序 apply + 分系列 sanity grep；回写 commit 泛化为全家族。上游 #67914 合并后删 tls 补丁退役。
 - [2026-12-12] 决策 | 镜像加 `font-wqy-zenhei`（16 MiB）进无头浏览器层：headless shell 默认闭包只带 font-opensans（纯拉丁），实测 `fc-list :lang=zh`=0、中文页面截图 414 字节空白；自检加 font-zh 非空门禁（20 项）。要全量 CJK 字形可换 font-noto-cjk（88 MiB，用户选了便宜的）。
 - [2026-12-10] 决策 | workflow 内置补丁自动前移：缺 `newfolder-v<本版>.patch` 时 CI 自动取最高旧版补丁 `git apply --3way`（浅克隆需先 `fetch --depth 1` 旧 tag 才有合并基 blob）→ diff --cached 生成新补丁 → 双验证 → 测试门禁全绿后回写 commit 到 main（permissions 已升 contents: write）；冲突则报错列文件、人工配方兜底。已用 2.4.5→2.4.6 场景本地演练，产物与人工版逐字节一致。今后上游换代说一句"推送编译"即可全自动。
 - [2026-11-12] 决策 | 编译链 make g++ python3-dev 默认启用（ARG WITH_TOOLCHAIN=1），传 0 可跳过；用户确认组件只需在 opencode 换代时随 apk 层重建刷新，不加 CACHE_BUST。
@@ -30,7 +30,7 @@
 
 ## 结论
 
-- [2026-12-16] 结论 | TLS 补丁本地验证全绿（v2.5.1）：bun 1.4.4 node 兼容层 node:https server 实测 TLS GET / wss upgrade（含 Sec-WebSocket-Accept 手搓握手）/ SSE 分块无缓冲三项 PASS；源码起 serve e2e 8/8（https /api/info 200、同端口明文 http 被拒、未鉴权 401、单 flag 报错、env 兜底、无参数仍 http 回归）；typecheck server+cli 过、@opencode/server 单测 130 pass 0 fail；tls 与 newfolder 补丁联合 apply 双向顺序均干净（改动零交集）。双系列同时前移的基线隔离已用 famA/famB 合成场景演练通过（补丁纯净 + 同文件上游漂移三方合并 OK）。云端首验通过：run 49795835739（rebuild 2.5.1）全绿，双门禁（新建文件夹 + HTTPS/TLS 四项）实战 OK，新 latest digest b1424266。v2 双监听版复验：typecheck server+cli 过、server 单测 131 ran 0 fail、e2e 17/17（新增双监听 5 项 + tls-port==port 单口回归 + env 三件套）；与 newfolder 联合 apply 双向仍干净（补丁 330 行）。云端二验通过：run 49799874762 全绿（含双监听门禁），latest digest 2876b61f。
+- [2026-12-16] 结论 | TLS 补丁本地验证全绿（v2.5.1）：bun 1.4.4 node 兼容层 node:https server 实测 TLS GET / wss upgrade（含 Sec-WebSocket-Accept 手搓握手）/ SSE 分块无缓冲三项 PASS；源码起 serve e2e 8/8（https /api/info 200、同端口明文 http 被拒、未鉴权 401、单 flag 报错、env 兜底、无参数仍 http 回归）；typecheck server+cli 过、@opencode/server 单测 130 pass 0 fail；tls 与 newfolder 补丁联合 apply 双向顺序均干净（改动零交集）。双系列同时前移的基线隔离已用 famA/famB 合成场景演练通过（补丁纯净 + 同文件上游漂移三方合并 OK）。云端首验通过：run 49795835739（rebuild 2.5.1）全绿，双门禁（新建文件夹 + HTTPS/TLS 四项）实战 OK，新 latest digest b1424266。v2 双监听版复验：typecheck server+cli 过、server 单测 131 ran 0 fail、e2e 17/17（新增双监听 5 项 + tls-port==port 单口回归 + env 三件套）；与 newfolder 联合 apply 双向仍干净（补丁 330 行）。云端二验通过：run 49799874762 全绿（含双监听门禁），latest digest 2876b61f。**同日用户决定撤双监听**：补丁回退至单监听版（与首验内容一致），workflow/README 同步回退。
 - [2026-12-12] 结论 | 中文字体版已上线：run 48922679619 全绿，digest c76860aa（919 MiB，latest 随迁）；构建期 font-zh 门禁（fc-list :lang=zh 非空）通过即证明镜像含文泉驿正黑，字体层压缩后仅 +9 MiB。
 - [2026-12-10] 结论 | v2.5.1 同步完成（run 48555824232，digest 459472d1，manifest 层合计约 910 MiB，latest 随迁，LABEL=2.5.1）；补丁由并行会话移植（710a622），本会话直用路径构建；另一会话还修了自动前移边界（ea7313a）。自动前移实战待 2.5.2+。
 - [2026-12-08] 结论 | opencode 模型目录按类型分视图：`/models` 与 `opencode models` **只列 chat 类型**（image 等非 chat 类型不会出现在选择器，flux 属预期）；查非 chat 模型用 `opencode api GET "/api/model?types=<类型>"`，可加 `location%5Bdirectory%5D=<目录>` 按项目目录求值；服务器 OpenAPI 全文在 `opencode api GET /openapi.json`（Model.Type 枚举、各端点参数都在里面，比文档全）。
@@ -49,6 +49,6 @@
 
 ## 用户偏好
 
-- [2026-12-16] 用户偏好 | TLS 部署定版：opencode serve **单口纯 https**（内网 `https://192.168.0.5:4096` + 外网 `https://9999.x3322.net:4096`，花生壳映射目标 4096），`--tls-cert/--tls-key` 不传 `--tls-port`。双监听 `--tls-port` 保留在二进制里仅作备用开关，实际部署不用。
+- [2026-12-16] 用户偏好 | TLS 部署定版：opencode serve **单监听纯 https**（内网 `https://192.168.0.5:4096` + 外网 `https://9999.x3322.net:4096`，花生壳映射目标 4096），`--tls-cert/--tls-key` 即可；不要双监听/http 内网直连方案（曾实现 --tls-port 后按此要求撤除）。
 
 - [2026-11-12] 用户偏好 | 只适配 x86（不构建 arm64）；容器内装东西要先征求同意；结论必须实测，不接受凭印象；镜像只需在 opencode 换代时更新组件。
