@@ -154,12 +154,26 @@ docker run -d --name opencode \
 - **开启方式**（默认关闭，不传参数时行为与原版完全一致）：
 
   ```bash
-  # 方式一：flag（两个必须成对）
+  # 方式一：flag（cert/key 两个必须成对）
   opencode serve --hostname 0.0.0.0 --port 4096 --tls-cert /certs/cert.pem --tls-key /certs/key.pem
 
   # 方式二：环境变量兜底（flag 优先）
   OPENCODE_TLS_CERT=/certs/cert.pem OPENCODE_TLS_KEY=/certs/key.pem opencode serve
   ```
+
+- **内网明文 + 外网加密并存（双监听）**：加 `--tls-port`（或 `OPENCODE_TLS_PORT`）后主端口
+  **保持明文 HTTP**、该端口专职 HTTPS，一套进程两个入口、同一鉴权同一会话：
+
+  ```bash
+  opencode serve --hostname 0.0.0.0 --port 4096 \
+    --tls-cert /certs/cert.pem --tls-key /certs/key.pem --tls-port 4097
+  # 内网：http://192.168.0.5:4096        直连主端口
+  # 外网：https://域名:4096 → 花生壳/NAT 映射目标填 127.0.0.1:4097（tls-port）
+  ```
+
+  同一端口无法同时听两种协议（TLS 与明文在首字节就分叉），所以外网 URL 端口想与内网一致时，
+  由隧道做「外网 4096 → 内网 4097」的端口映射即可。`--tls-port` 与主端口相同则等价于单口纯
+  HTTPS；单独给 `--tls-port` 而不给 cert/key 会直接报错。
 
   Docker 里挂自己的证书：
 
