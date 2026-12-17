@@ -192,6 +192,10 @@ docker run -d --name opencode \
   分别控制「新建文件夹」与「原生 HTTPS」两个功能补丁——上游换代后缺补丁时 workflow 会**自动前移
   生成**（见[重新生成功能补丁](#重新生成功能补丁上游换代时)，两个补丁系列各自独立前移、互不牵连），
   仅前移冲突时才需要人工补补丁。
+- **⚠️ 上游 2.6.0 起暂缓追版**：2.6.0 是「Goodbye Electron → Rune（Rust+wasm）」架构重写版，
+  老前端 `packages/app` 已整删——newfolder 补丁失去载体（前端部分无处落地），浏览器 WebUI 改为 Rust/wasm
+  产物、嵌进二进制需整条 Rust 工具链，TLS 补丁也需重新移植。功能补丁系列冻结在 v2.5.1；待上游新 UI
+  稳定（或 PR #66991 适配新架构）后再评估追版形态。对 2.6.x 触发 workflow 会在打补丁步骤如期报错，属设计内拦截。
 - 版本探测**不能用** `/releases/latest`（上游 latest 标记停在旧版且混有
   `process-daemon-*`/`vscode-*` 产品线），workflow 已改为「release 列表 → 过滤 `vX.Y.Z` → `sort -V` 取最大」。
 - 每日 `schedule` 当前**注释关闭**，恢复见 workflow 内注释。
