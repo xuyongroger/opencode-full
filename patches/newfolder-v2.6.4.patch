@@ -1,0 +1,711 @@
+diff --git a/packages/core/src/filesystem.ts b/packages/core/src/filesystem.ts
+index 68341ed0..3dbe15f7 100644
+--- a/packages/core/src/filesystem.ts
++++ b/packages/core/src/filesystem.ts
+@@ -1,6 +1,6 @@
+ export * as FileSystem from "./filesystem.js"
+ 
+-import { Entry, FileSystem, FindInput, Write } from "@opencode/schema/filesystem"
++import { Entry, FileSystem, FindInput, Mkdir, Write } from "@opencode/schema/filesystem"
+ import { makeLocationNode } from "@opencode/util/effect/app-node"
+ import { FSUtil } from "@opencode/util/fs-util"
+ import { Context, Effect, Layer, Option, PlatformError, Schema, Stream } from "effect"
+@@ -22,6 +22,11 @@ export interface WriteInput {
+   readonly data: Uint8Array
+ }
+ 
++export interface MkdirInput {
++  /** An absolute path in the environment; missing parent directories are created. */
++  readonly path: string
++}
++
+ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("FileSystem.NotFoundError", {
+   path: RelativePath,
+ }) {}
+@@ -63,7 +68,7 @@ export interface ListInput {
+   readonly path?: string
+ }
+ 
+-export { FindInput, Write }
++export { FindInput, Mkdir, Write }
+ 
+ export const DEFAULT_SEARCH_LIMIT = 100
+ export const DEFAULT_SEARCH_TIMEOUT_MS = 30_000
+@@ -103,6 +108,8 @@ export interface Interface {
+   readonly find: (input: FindInput) => Effect.Effect<Entry[], UnavailableError>
+   /** Writes a file at an absolute path or one relative to the location; not confined to it. */
+   readonly write: (input: WriteInput) => Effect.Effect<Write, UnavailableError>
++  /** Creates a directory at an absolute path in the environment; not confined to the location. */
++  readonly mkdir: (input: MkdirInput) => Effect.Effect<Mkdir>
+ }
+ 
+ export class Service extends Context.Service<Service, Interface>()("@opencode/FileSystem") {}
+@@ -170,6 +177,12 @@ const baseLayer = Layer.effect(
+     return Service.of({
+       find: (input) =>
+         unavailable ? Effect.fail(new UnavailableError({ message: UNAVAILABLE_MESSAGE })) : search.find(input),
++      // Like write, mkdir is not confined to the location so the picker can create a project folder.
++      mkdir: Effect.fn("FileSystem.mkdir")(function* (input) {
++        const target = input.path
++        yield* environment.files.mkdir(target).pipe(Effect.orDie)
++        return Mkdir.make({ path: AbsolutePath.make(target) })
++      }),
+       read: Effect.fn("FileSystem.read")(function* (input) {
+         if (unavailable) return yield* new UnavailableError({ message: UNAVAILABLE_MESSAGE })
+         if (input.path.includes("\u0000")) return yield* new NotFoundError({ path: input.path })
+diff --git a/packages/desktop/crates/opencode-i18n/locales/official/en.json b/packages/desktop/crates/opencode-i18n/locales/official/en.json
+index 036bb502..42d6c930 100644
+--- a/packages/desktop/crates/opencode-i18n/locales/official/en.json
++++ b/packages/desktop/crates/opencode-i18n/locales/official/en.json
+@@ -331,6 +331,12 @@
+   "dialog.directory.gitRepo": "git repo",
+   "dialog.directory.moreProjects": "More projects",
+   "dialog.directory.readError": "Unable to read this folder",
++  "dialog.directory.newFolder": "New folder",
++  "dialog.directory.newFolder.placeholder": "Folder name or path",
++  "dialog.directory.newFolder.create": "Create",
++  "dialog.directory.newFolder.creating": "Creating…",
++  "dialog.directory.newFolder.invalid": "Enter a folder name or an absolute path.",
++  "dialog.directory.newFolder.failed": "Couldn’t create the folder.",
+   "dialog.directory.recent": "Recent",
+   "dialog.directory.recentProject": "{{name}} ({{path}})",
+   "dialog.directory.search.placeholder": "Search folders or enter ~/path…",
+diff --git a/packages/desktop/crates/opencode-i18n/locales/official/zh.json b/packages/desktop/crates/opencode-i18n/locales/official/zh.json
+index beca6d05..12a367c3 100644
+--- a/packages/desktop/crates/opencode-i18n/locales/official/zh.json
++++ b/packages/desktop/crates/opencode-i18n/locales/official/zh.json
+@@ -229,6 +229,12 @@
+   "dialog.directory.action.selectFolder": "选择文件夹",
+   "dialog.directory.gitRepo": "Git 仓库",
+   "dialog.directory.readError": "无法读取此文件夹",
++  "dialog.directory.newFolder": "新建文件夹",
++  "dialog.directory.newFolder.placeholder": "文件夹名称或路径",
++  "dialog.directory.newFolder.create": "创建",
++  "dialog.directory.newFolder.creating": "创建中…",
++  "dialog.directory.newFolder.invalid": "请输入文件夹名称或绝对路径。",
++  "dialog.directory.newFolder.failed": "无法创建文件夹。",
+   "dialog.directory.recent": "最近",
+   "dialog.directory.recentProject": "{{name}}（{{path}}）",
+   "dialog.directory.search.placeholder": "搜索项目或输入 ~/路径…",
+diff --git a/packages/desktop/crates/opencode-i18n/locales/official/zht.json b/packages/desktop/crates/opencode-i18n/locales/official/zht.json
+index 1e0f79fa..1a7ad89e 100644
+--- a/packages/desktop/crates/opencode-i18n/locales/official/zht.json
++++ b/packages/desktop/crates/opencode-i18n/locales/official/zht.json
+@@ -229,6 +229,12 @@
+   "dialog.directory.action.selectFolder": "選擇資料夾",
+   "dialog.directory.gitRepo": "Git 儲存庫",
+   "dialog.directory.readError": "無法讀取此資料夾",
++  "dialog.directory.newFolder": "新建資料夹",
++  "dialog.directory.newFolder.placeholder": "資料夾名稱或路徑",
++  "dialog.directory.newFolder.create": "建立",
++  "dialog.directory.newFolder.creating": "建立中…",
++  "dialog.directory.newFolder.invalid": "請輸入資料夾名稱或絕對路徑。",
++  "dialog.directory.newFolder.failed": "無法建立資料夾。",
+   "dialog.directory.recent": "最近",
+   "dialog.directory.recentProject": "{{name}}（{{path}}）",
+   "dialog.directory.search.placeholder": "搜尋專案或輸入 ~/路徑…",
+diff --git a/packages/desktop/crates/opencode-kit/src/servers/fs.rs b/packages/desktop/crates/opencode-kit/src/servers/fs.rs
+index 149b58fe..fe5ba7b5 100644
+--- a/packages/desktop/crates/opencode-kit/src/servers/fs.rs
++++ b/packages/desktop/crates/opencode-kit/src/servers/fs.rs
+@@ -205,6 +205,18 @@ fn with_query(path: &str, params: &[Option<(&str, &str)>]) -> String {
+     if q.is_empty() { path.to_owned() } else { format!("{path}?{}", q.join("&")) }
+ }
+ 
++/// `POST /api/experimental/fs/mkdir` (`fs.mkdir`): creates `path` under `location`, creating
++/// missing parent directories, and answers whether the server reported the created path (an
++/// already existing folder also counts as created).
++pub async fn mkdir(server: &Server, location: Option<&str>, path: &str) -> bool {
++    let params = [location.filter(|l| !l.is_empty()).map(|d| ("location%5Bdirectory%5D", d)), Some(("path", path))];
++    let url = with_query("/api/experimental/fs/mkdir", &params);
++    match server.write("POST", &url, None).await {
++        Ok(value) => value.get("data").and_then(|d| d.get("path")).and_then(|p| p.as_str()).is_some(),
++        Err(_) => false,
++    }
++}
++
+ 
+ /// `pickerAbsolutePath` (`domain.ts:77-82`): `input` as is when rooted, else under `current`,
+ /// with `.` and `..` resolved and forward slashes.
+diff --git a/packages/desktop/features/projects/src/jobs.rs b/packages/desktop/features/projects/src/jobs.rs
+index d98f1636..72571e5d 100644
+--- a/packages/desktop/features/projects/src/jobs.rs
++++ b/packages/desktop/features/projects/src/jobs.rs
+@@ -47,6 +47,8 @@ pub enum RemoteRequest {
+     Locate { attempt: Attempt },
+     /// `GET /api/fs/list` for subdirectories under `dir`, scoped to the picker's fixed server `location`.
+     ListDirs { location: Option<String>, dir: String, attempt: Attempt, fresh: bool },
++    /// `POST /api/experimental/fs/mkdir` creates the new folder `dir`, missing parents included.
++    Mkdir { location: Option<String>, dir: String },
+ }
+ 
+ /// Result of a [`ProjectsJob`], applied on the UI thread by [`apply_reply`].
+@@ -67,6 +69,10 @@ pub enum ProjectsReply {
+         attempt: Attempt,
+         dirs: Option<Vec<Dir>>,
+     },
++    RemoteFolderCreated {
++        dir: String,
++        ok: bool,
++    },
+ }
+ 
+ /// Executes a session-import upload off the UI thread against `srv`, carrying `token` into the
+@@ -100,6 +106,10 @@ pub async fn execute_remote(srv: &Server, request: RemoteRequest) -> ProjectsRep
+             let dirs = remote_picker::read_dirs(srv, location.as_deref(), &dir, fresh).await;
+             ProjectsReply::RemoteDirsListed { dir, attempt, dirs }
+         }
++        RemoteRequest::Mkdir { location, dir } => {
++            let ok = remote_picker::create_dir(srv, location.as_deref(), &dir).await;
++            ProjectsReply::RemoteFolderCreated { dir, ok }
++        }
+     }
+ }
+ 
+@@ -115,6 +125,13 @@ pub fn execute_local(home: String, start: String, request: RemoteRequest) -> Pro
+             let dirs = remote_picker::read_local_dirs(&dir);
+             ProjectsReply::RemoteDirsListed { dir, attempt, dirs }
+         }
++        RemoteRequest::Mkdir { dir, .. } => {
++            #[cfg(target_arch = "wasm32")]
++            let ok = false;
++            #[cfg(not(target_arch = "wasm32"))]
++            let ok = std::fs::create_dir_all(&dir).is_ok();
++            ProjectsReply::RemoteFolderCreated { dir, ok }
++        }
+     }
+ }
+ 
+@@ -137,5 +154,6 @@ pub fn apply_reply(host: &mut dyn ProjectsHost, reply: ProjectsReply, tx: &mut T
+         }
+         ProjectsReply::RemoteLocated { attempt, home, location } => remote_picker::apply_located(host, attempt, home, location, tx),
+         ProjectsReply::RemoteDirsListed { dir, attempt, dirs } => remote_picker::apply_listed(host, dir, attempt, dirs, tx),
++        ProjectsReply::RemoteFolderCreated { dir, ok } => remote_picker::apply_created(host, &dir, ok, tx),
+     }
+ }
+diff --git a/packages/desktop/features/projects/src/remote_picker/mod.rs b/packages/desktop/features/projects/src/remote_picker/mod.rs
+index a122dd0f..688ba822 100644
+--- a/packages/desktop/features/projects/src/remote_picker/mod.rs
++++ b/packages/desktop/features/projects/src/remote_picker/mod.rs
+@@ -73,6 +73,8 @@ pub struct Open {
+     pub tree: Tree,
+     pub input: TextEdit,
+     pub suggest: Suggest,
++    /// The inline "New folder" form (`newFolder` signal, `dialog.tsx`).
++    pub new_folder: NewFolder,
+     pub recent: Vec<Project>,
+     /// Git projects the server knows, which their folders' rows mark.
+     git: BTreeSet<String>,
+@@ -81,6 +83,21 @@ pub struct Open {
+     on_cancel: Option<OnCancel>,
+ }
+ 
++/// The inline "New folder" name form (`dialog.tsx`'s `NewFolderState`): whether it is open,
++/// its name field, whether a create is in flight, and why the last attempt failed.
++pub struct NewFolder {
++    pub open: bool,
++    pub name: TextEdit,
++    pub busy: bool,
++    pub error: Option<String>,
++}
++
++impl Default for NewFolder {
++    fn default() -> Self {
++        Self { open: false, name: TextEdit::new(""), busy: false, error: None }
++    }
++}
++
+ /// One folder's children (`PickerNode`).
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub enum Node {
+@@ -256,7 +273,7 @@ fn open_dialog(
+     };
+     install_open(host, Open {
+         server: server.clone(), subtitle, conn, title, home: String::new(), location: None,
+-        tree: Tree::Locating { attempt }, input, suggest: Suggest::Closed, recent, git, seq, on_pick, on_cancel,
++        tree: Tree::Locating { attempt }, input, suggest: Suggest::Closed, new_folder: NewFolder::default(), recent, git, seq, on_pick, on_cancel,
+     }, was_open, return_focus);
+     host.spawn_job(locate_job);
+     true
+@@ -329,7 +346,7 @@ pub fn open_preview(host: &mut dyn ProjectsHost) {
+         server: host.active_server(), conn: Some(Server::anonymous("http://localhost")),
+         title: opencode_i18n::t!("command.project.open").into(), subtitle: "Development server".into(),
+         home: root.clone(), location: Some(root.clone()), tree: Tree::browsing(root.clone(), Node::Loaded(dirs)),
+-        recent, input: TextEdit::new(""), suggest: Suggest::Closed, git: BTreeSet::new(), seq: Seq::default(),
++        recent, input: TextEdit::new(""), suggest: Suggest::Closed, new_folder: NewFolder::default(), git: BTreeSet::new(), seq: Seq::default(),
+         on_pick: Rc::new(|h, dir, _| h.set_draft_dir(dir)), on_cancel: None,
+     };
+     open.sync_input(&root);
+@@ -436,6 +453,12 @@ pub(crate) async fn read_dirs(conn: &Server, location: Option<&str>, dir: &str,
+     Some(dirs)
+ }
+ 
++/// Creates `dir` under the picker's fixed server `location`, missing parents included, through
++/// the experimental mkdir route (`fs.mkdir`).
++pub(crate) async fn create_dir(conn: &Server, location: Option<&str>, dir: &str) -> bool {
++    opencode_kit::servers::fs::mkdir(conn, location, dir).await
++}
++
+ /// Lists subdirectories of local `dir` for the Linux `xdg-desktop-portal` fallback when no live
+ /// server handle is available.
+ pub(crate) fn read_local_dirs(dir: &str) -> Option<Vec<Dir>> {
+@@ -625,6 +648,10 @@ pub fn resolve_pick(host: &mut dyn ProjectsHost, tx: &mut Tx) {
+ /// Dismisses the topmost layer inside the remote picker: closes the `"More projects"` overflow
+ /// menu (returning focus to its trigger) or path suggestions first, then closes the dialog.
+ pub fn dismiss(host: &mut dyn ProjectsHost, tx: &mut Tx) {
++    if host.remote_picker_mut().open_mut().is_some_and(|o| o.new_folder.open) {
++        new_folder_close(host, tx);
++        return;
++    }
+     if !host.remote_picker_mut().open_mut().is_some_and(|o| o.close_suggest(tx)) {
+         close(host, tx);
+     }
+@@ -651,6 +678,122 @@ pub(crate) fn input_edit(host: &mut dyn ProjectsHost) -> Option<&mut TextEdit> {
+     host.remote_picker_mut().open_mut().map(|o| &mut o.input)
+ }
+ 
++/// The "New folder" form's name field.
++pub(crate) fn new_folder_edit(host: &mut dyn ProjectsHost) -> Option<&mut TextEdit> {
++    host.remote_picker_mut().open_mut().map(|o| &mut o.new_folder.name)
++}
++
++/// `pickerFolderPath` (`domain.ts`): the absolute path of a new folder, or `None` when `value`
++/// is neither a single folder name nor an absolute or `~`-rooted path.
++fn folder_path(base: &str, value: &str, home: &str) -> Option<String> {
++    let input = value.trim();
++    if input.is_empty() {
++        return None;
++    }
++    let rooted = input.starts_with('/') || input.starts_with('\\') || is_windows_drive(input);
++    if input.starts_with('~') && home.trim().is_empty() {
++        return None;
++    }
++    if !rooted && (input == "." || input == ".." || input.contains(['/', '\\', '\0'])) {
++        return None;
++    }
++    let path = resolve(input, home, base);
++    (!path.is_empty()).then_some(path)
++}
++
++/// "New folder": opens the name form under the breadcrumbs.
++pub fn new_folder_open(host: &mut dyn ProjectsHost, tx: &mut Tx) {
++    let Some(o) = host.remote_picker_mut().open_mut() else { return };
++    if !matches!(o.tree, Tree::Browsing(_)) || o.new_folder.busy {
++        return;
++    }
++    o.new_folder = NewFolder::default();
++    o.new_folder.open = true;
++    o.new_folder.name.focused = true;
++    tx.instant();
++}
++
++/// Cancel in the name form: closes it and returns focus to its trigger.
++pub fn new_folder_close(host: &mut dyn ProjectsHost, tx: &mut Tx) {
++    let Some(o) = host.remote_picker_mut().open_mut() else { return };
++    if o.new_folder.busy {
++        return;
++    }
++    o.new_folder = NewFolder::default();
++    tx.instant();
++    tx.focus("directory-picker-new-folder-button", true);
++}
++
++/// "Create": validates the name against the tree's root and asks the server to create it;
++/// [`apply_created`] settles the form when the answer arrives.
++pub fn new_folder_submit(host: &mut dyn ProjectsHost, tx: &mut Tx) {
++    let job = {
++        let Some(o) = host.remote_picker_mut().open_mut() else { return };
++        if o.new_folder.busy {
++            return;
++        }
++        let base = match &o.tree {
++            Tree::Browsing(b) => b.root.clone(),
++            _ => return,
++        };
++        match folder_path(&base, &o.new_folder.name.text, &o.home) {
++            None => {
++                o.new_folder.error = Some(opencode_i18n::t!("dialog.directory.newFolder.invalid").to_string());
++                return tx.instant();
++            }
++            Some(dir) => {
++                o.new_folder.busy = true;
++                o.new_folder.error = None;
++                (o.conn.clone(), o.location.clone(), dir)
++            }
++        }
++    };
++    tx.instant();
++    let (conn, location, dir) = job;
++    match conn {
++        Some(server) => host.spawn_job(ProjectsJob::Remote { server, request: RemoteRequest::Mkdir { location, dir } }),
++        None => host.spawn_job(ProjectsJob::Local {
++            home: host.home_dir().to_owned(),
++            start: host.draft_dir().to_owned(),
++            request: RemoteRequest::Mkdir { location, dir },
++        }),
++    }
++}
++
++/// The name field's keys (`data-owns-escape`): Enter creates, Escape closes the form.
++pub fn new_folder_key(host: &mut dyn ProjectsHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
++    match ev.key {
++        Key::Enter => {
++            new_folder_submit(host, tx);
++            true
++        }
++        Key::Escape => {
++            new_folder_close(host, tx);
++            true
++        }
++        _ => false,
++    }
++}
++
++/// The create's answer: success closes the form and opens the tree on the new folder
++/// (`choose(created.data.path)`); failure reports it and refocuses the name field.
++pub(crate) fn apply_created(host: &mut dyn ProjectsHost, dir: &str, ok: bool, tx: &mut Tx) {
++    {
++        let Some(o) = host.remote_picker_mut().open_mut() else { return };
++        if !o.new_folder.busy {
++            return;
++        }
++        if !ok {
++            o.new_folder.busy = false;
++            o.new_folder.error = Some(opencode_i18n::t!("dialog.directory.newFolder.failed").to_string());
++            o.new_folder.name.focused = true;
++            return tx.instant();
++        }
++        o.new_folder = NewFolder::default();
++    }
++    navigate(host, canonical(dir), tx);
++}
++
+ /// Empties the path field, keeps focus on it, and dismisses suggestions (`showClearButton`).
+ pub(crate) fn clear_input(host: &mut dyn ProjectsHost, tx: &mut Tx) {
+     let Some(o) = host.remote_picker_mut().open_mut() else { return };
+diff --git a/packages/desktop/features/projects/src/remote_picker/view.rs b/packages/desktop/features/projects/src/remote_picker/view.rs
+index 0242e89b..758154bb 100644
+--- a/packages/desktop/features/projects/src/remote_picker/view.rs
++++ b/packages/desktop/features/projects/src/remote_picker/view.rs
+@@ -112,9 +112,41 @@ pub fn view<H: ProjectsHost + 'static>(s: &H, p: &Pal, cx: &Cx<H>) -> Vec<El> {
+             let crumb = button(label, ButtonVariant::Ghost).help(path.clone()).on_press(move |s: &mut H, tx: &mut Tx| super::navigate(s, path.clone(), tx));
+             nav = nav.child(crumb.build(k).focus_default(p));
+         }
+-        body = body.child(nav);
++        let nf = button(t!("dialog.directory.newFolder"), ButtonVariant::GhostMuted)
++            .on_press(|s: &mut H, tx: &mut Tx| super::new_folder_open(s, tx));
++        let nf = nf.build(k).key("directory-picker-new-folder-button").focus_default(p);
++        body = body.child(row().key("directory-picker-crumbs").w_full().gap(8.0).center_y().child(nav.grow(1.0)).child(nf));
+     }
+ 
++    if o.new_folder.open {
++        let nf_ph = t!("dialog.directory.newFolder.placeholder");
++        let nf_input = TextInput::new(&o.new_folder.name)
++            .placeholder(nf_ph.clone())
++            .label(nf_ph.clone())
++            .width(None)
++            .spellcheck(false)
++            .selection_style(p.field_selection)
++            .on_edit_opt(|s: &mut H| super::new_folder_edit(s))
++            .on_key(|s: &mut H, ev, tx| super::new_folder_key(s, ev, tx))
++            .build(k)
++            .key("directory-picker-new-folder-input")
++            .grow(1.0)
++            .shrink()
++            .min_w(0.0);
++        let create_label = if o.new_folder.busy { t!("dialog.directory.newFolder.creating") } else { t!("dialog.directory.newFolder.create") };
++        let create = button(create_label, ButtonVariant::Contrast)
++            .disabled(o.new_folder.busy || o.new_folder.name.text.trim().is_empty())
++            .on_press(|s: &mut H, tx: &mut Tx| super::new_folder_submit(s, tx));
++        let create = create.build(k).key("directory-picker-new-folder-create").focus_default(p);
++        let nf_cancel = button(t!("common.cancel"), ButtonVariant::Neutral)
++            .disabled(o.new_folder.busy)
++            .on_press(|s: &mut H, tx: &mut Tx| super::new_folder_close(s, tx));
++        let nf_cancel = nf_cancel.build(k).key("directory-picker-new-folder-cancel").focus_default(p);
++        body = body.child(row().key("directory-picker-new-folder").w_full().gap(8.0).center_y().child(nf_input).child(create).child(nf_cancel));
++        if let Some(err) = &o.new_folder.error {
++            body = body.child(text(err.clone()).font(UI).color(p.danger).w_full());
++        }
++    }
+     body = body.child(browser::<H>(o, p));
+     let picked = o.pickable().is_some();
+     let cancel = button(t!("common.cancel"), ButtonVariant::Neutral).on_press(|s: &mut H, tx: &mut Tx| super::close(s, tx));
+diff --git a/packages/protocol/openapi.json b/packages/protocol/openapi.json
+index ed813153..dd2679a6 100644
+--- a/packages/protocol/openapi.json
++++ b/packages/protocol/openapi.json
+@@ -10855,6 +10855,103 @@
+         }
+       }
+     },
++    "/api/experimental/fs/mkdir": {
++      "post": {
++        "tags": ["filesystem"],
++        "operationId": "experimental.fs.mkdir",
++        "parameters": [
++          {
++            "name": "location",
++            "in": "query",
++            "schema": {
++              "type": "object",
++              "properties": {
++                "directory": {
++                  "anyOf": [
++                    {
++                      "type": "string"
++                    },
++                    {
++                      "type": "null"
++                    }
++                  ],
++                  "description": "Absolute path of the directory."
++                }
++              },
++              "additionalProperties": false
++            },
++            "required": false,
++            "style": "deepObject",
++            "explode": true,
++            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
++          },
++          {
++            "name": "path",
++            "in": "query",
++            "schema": {
++              "type": "string"
++            },
++            "required": true,
++            "description": "An absolute path in the requested location's environment. Missing parent directories are created."
++          }
++        ],
++        "security": [],
++        "responses": {
++          "200": {
++            "description": "Success",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "object",
++                  "properties": {
++                    "location": {
++                      "$ref": "#/components/schemas/Location.PublicRef"
++                    },
++                    "data": {
++                      "$ref": "#/components/schemas/FileSystem.Mkdir"
++                    }
++                  },
++                  "required": ["location", "data"],
++                  "additionalProperties": false
++                }
++              }
++            }
++          },
++          "400": {
++            "description": "InvalidRequestError",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
++                }
++              }
++            }
++          },
++          "401": {
++            "description": "UnauthorizedError",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
++                }
++              }
++            }
++          },
++          "404": {
++            "description": "LocationNotFoundError",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
++                }
++              }
++            }
++          }
++        },
++        "description": "Create a directory at an absolute path in the requested location's environment, creating missing parent directories, and return the path. Unlike read, the target is not confined to the location. Experimental: may change without compatibility guarantees.",
++        "summary": "Create directory"
++      }
++    },
+     "/api/experimental/fs/watch": {
+       "post": {
+         "tags": ["filesystem"],
+@@ -23152,6 +23249,16 @@
+         "required": ["path", "type"],
+         "additionalProperties": false
+       },
++      "FileSystem.Mkdir": {
++        "type": "object",
++        "properties": {
++          "path": {
++            "$ref": "#/components/schemas/AbsolutePath"
++          }
++        },
++        "required": ["path"],
++        "additionalProperties": false
++      },
+       "FileSystem.Write": {
+         "type": "object",
+         "properties": {
+diff --git a/packages/protocol/src/groups/fs.ts b/packages/protocol/src/groups/fs.ts
+index 17882f80..aa2b7ea4 100644
+--- a/packages/protocol/src/groups/fs.ts
++++ b/packages/protocol/src/groups/fs.ts
+@@ -3,7 +3,7 @@ import { Location } from "@opencode/schema/location"
+ import { PositiveInt } from "@opencode/schema/schema"
+ import { Schema } from "effect"
+ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
+-import { FileNotFoundError, ServiceUnavailableError } from "../errors.js"
++import { FileNotFoundError, InvalidRequestError, ServiceUnavailableError } from "../errors.js"
+ import { LocationQuery, locationQueryOpenApi } from "./location.js"
+ 
+ const ListQuery = Schema.Struct({
+@@ -21,6 +21,13 @@ const WriteQuery = Schema.Struct({
+   }),
+ })
+ 
++const MkdirQuery = Schema.Struct({
++  ...LocationQuery.fields,
++  path: Schema.String.annotate({
++    description: "An absolute path in the requested location's environment. Missing parent directories are created.",
++  }),
++})
++
+ const WatchPayload = Schema.Struct({
+   path: Schema.String.annotate({ description: "A file path relative to the requested location." }),
+ })
+@@ -97,6 +104,22 @@ export const FileSystemGroup = HttpApiGroup.make("server.fs")
+         }),
+       ),
+   )
++  .add(
++    HttpApiEndpoint.post("fs.mkdir", "/api/experimental/fs/mkdir", {
++      query: MkdirQuery,
++      success: Location.response(FileSystem.Mkdir),
++      error: InvalidRequestError,
++    })
++      .annotateMerge(locationQueryOpenApi)
++      .annotateMerge(
++        OpenApi.annotations({
++          identifier: "experimental.fs.mkdir",
++          summary: "Create directory",
++          description:
++            "Create a directory at an absolute path in the requested location's environment, creating missing parent directories, and return the path. Unlike read, the target is not confined to the location. Experimental: may change without compatibility guarantees.",
++        }),
++      ),
++  )
+   .add(
+     HttpApiEndpoint.post("fs.watch", "/api/experimental/fs/watch", {
+       query: LocationQuery,
+diff --git a/packages/schema/src/filesystem.ts b/packages/schema/src/filesystem.ts
+index cb13d78d..5eafd133 100644
+--- a/packages/schema/src/filesystem.ts
++++ b/packages/schema/src/filesystem.ts
+@@ -46,3 +46,8 @@ export interface Write extends Schema.Schema.Type<typeof Write> {}
+ export const Write = Schema.Struct({
+   path: AbsolutePath,
+ }).annotate({ identifier: "FileSystem.Write" })
++
++export interface Mkdir extends Schema.Schema.Type<typeof Mkdir> {}
++export const Mkdir = Schema.Struct({
++  path: AbsolutePath,
++}).annotate({ identifier: "FileSystem.Mkdir" })
+diff --git a/packages/server/src/handlers/fs.ts b/packages/server/src/handlers/fs.ts
+index 7331ab37..55c4e9cd 100644
+--- a/packages/server/src/handlers/fs.ts
++++ b/packages/server/src/handlers/fs.ts
+@@ -3,7 +3,7 @@ import { FileSystem } from "@opencode/core/filesystem"
+ import { FileWatch } from "@opencode/core/filesystem/file-watch"
+ import { Location } from "@opencode/core/location"
+ import { RelativePath } from "@opencode/core/schema"
+-import { FileNotFoundError, ServiceUnavailableError } from "@opencode/protocol/errors"
++import { FileNotFoundError, InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
+ import { Effect, Option, Stream } from "effect"
+ import { type HttpServerRequest, HttpServerResponse } from "effect/http"
+ import { HttpApiBuilder } from "effect/http-api"
+@@ -65,6 +65,21 @@ export const FileSystemHandler = HttpApiBuilder.group(Api, "server.fs", (handler
+           }),
+         ),
+       )
++      .handle("fs.mkdir", (ctx) =>
++        response(
++          Effect.gen(function* () {
++            const environment = yield* Environment.Service
++            if (!environment.path.isAbsolute(ctx.query.path))
++              return yield* new InvalidRequestError({
++                message: "The folder path must be absolute",
++                field: "path",
++              })
++            const location = yield* Location.Service
++            const fs = yield* FileSystem.Service
++            return yield* fs.mkdir({ path: environment.path.resolve(location.directory, ctx.query.path) })
++          }),
++        ),
++      )
+       .handle("fs.watch", (ctx) =>
+         Effect.gen(function* () {
+           const environment = yield* Environment.Service
+diff --git a/packages/server/test/fs.test.ts b/packages/server/test/fs.test.ts
+index e6a71e75..4a0a9d14 100644
+--- a/packages/server/test/fs.test.ts
++++ b/packages/server/test/fs.test.ts
+@@ -6,6 +6,51 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
+ import { it } from "../../core/test/lib/effect"
+ import { startServer } from "./fixture/server"
+ 
++it.live(
++  "creates a folder with missing parents through the experimental mkdir route",
++  () =>
++    Effect.gen(function* () {
++      const tmp = yield* tmpdirScoped()
++      const current = path.join(tmp.path, "project")
++      yield* Effect.promise(() => fs.mkdir(current, { recursive: true }))
++      const server = yield* startServer(path.join(tmp.path, "config"))
++      const create = (target: string) =>
++        Effect.promise(async () => {
++          const url = new URL("/api/experimental/fs/mkdir", server.base)
++          url.searchParams.set("location[directory]", current)
++          url.searchParams.set("path", target)
++
++          return fetch(url, { method: "POST", headers: server.headers })
++        })
++      const target = path.join(current, "new", "nested")
++      const created = yield* create(target)
++      expect(created.status).toBe(200)
++      expect(yield* Effect.promise(() => created.json())).toMatchObject({
++        location: { directory: current },
++        data: { path: target },
++      })
++      expect((yield* Effect.promise(() => fs.stat(target))).isDirectory()).toBe(true)
++
++      // The picker can create a folder that already exists without failing.
++      expect((yield* create(target)).status).toBe(200)
++
++      // The endpoint is intentionally unconfined, so a new project can sit beside the current location.
++      const outside = path.join(tmp.path, "outside")
++      expect((yield* create(outside)).status).toBe(200)
++      expect((yield* Effect.promise(() => fs.stat(outside))).isDirectory()).toBe(true)
++
++      expect((yield* create("")).status).toBe(400)
++
++      const relative = yield* create("relative/folder")
++      expect(relative.status).toBe(400)
++      expect(yield* Effect.promise(() => relative.json())).toMatchObject({ _tag: "InvalidRequestError" })
++      expect(
++        yield* Effect.promise(() => fs.stat(path.join(current, "relative")).catch(() => undefined)),
++      ).toBeUndefined()
++    }),
++  15_000,
++)
++
+ it.live(
+   "browsing parents and siblings reuses the current Location and its MCP process",
+   () =>
