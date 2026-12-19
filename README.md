@@ -1,6 +1,6 @@
 # opencode-full
 
-对官方 `ghcr.io/anomalyco/opencode` 镜像的补全封装：**同一个 opencode 二进制**（当前 v2.5.1），
+对官方 `ghcr.io/anomalyco/opencode` 镜像的补全封装：**同一个 opencode 二进制**（当前 v2.6.4），
 但补齐了它运行所需的工具链，让 snapshot(undo/redo)、git 集成、`npm`/`npx` 类 MCP、Python、
 编译 C/C++ 等能力在容器里真正可用。
 
@@ -8,8 +8,8 @@
 
 | 项 | 值 |
 | --- | --- |
-| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.5.1` / `:latest`（同一镜像，含「新建文件夹」+ 原生 HTTPS 功能补丁 + 无头浏览器 + 中文字体） |
-| digest | `sha256:0d9e4e23…`（run 49803710894 全绿：**定版单监听纯 https**（双监听已撤），latest 已随迁） |
+| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.6.4` / `:latest`（同一镜像，含「新建文件夹」+ 原生 HTTPS 功能补丁 + 无头浏览器 + 中文字体） |
+| digest | 随最新构建更新（ghcr manifest 的 OCI `LABEL image.version` 即 ground truth；历史见 git log） |
 | 基础镜像 | `ghcr.io/anomalyco/opencode:<上游版本>`，继承其 `ENTRYPOINT ["opencode"]` |
 | 包可见性 | public，无需 `docker login` 即可拉取 |
 | 构建 | 手动触发 workflow（版本留空=跟随上游最新正式版；schedule 已注释，未开每日自动） |
@@ -17,8 +17,8 @@
 
 ## 为什么需要它
 
-官方镜像是极简 Alpine（3.24 + `musl` + `ripgrep`，共 20 个 apk 包），opencode 的很多功能
-依赖外部命令，官方镜像里**根本没有**，导致功能静默失效：
+官方镜像是极简 Alpine（3.25 + `musl`，仅 17 个 apk 包；2.6.x 起连 `ripgrep` 也不再内置），
+opencode 的很多功能依赖外部命令，官方镜像里**根本没有**，导致功能静默失效：
 
 | opencode 功能 | 官方镜像 | opencode-full |
 | --- | --- | --- |
@@ -31,15 +31,16 @@
 | 时区 | ❌ 无 tzdata，永远 UTC | ✅ tzdata + `ENV TZ=Asia/Shanghai`，`date` 输出 CST |
 | 排查工具（curl/jq/htop/ps/dig…） | 基本没有 | ✅ 见下表 |
 
-## 新增组件清单（38 个 apk 包 + 配置）
+## 新增组件清单（39 个 apk 包 + 配置）
 
 **层 1 · 基础能力与 GNU 兼容层**（顶替 busybox applet，直接影响 agent 生成的命令能否跑通）
 
-| 组 | 包（Alpine 3.24 版本） |
+| 组 | 包（Alpine 3.25 版本） |
 | --- | --- |
 | git 生态 | `git` 2.54.1、`git-lfs` 3.7.1、`openssh-client` 10.3p1 |
 | shell / 网络 | `bash` 5.3.9、`curl` 8.23、`wget` 1.25、`tzdata` 2026f |
 | GNU 工具链 | `coreutils` 9.11、`grep` 3.12、`sed` 4.9、`findutils` 4.10、`diffutils` 3.12、`gawk` 5.3.2、`util-linux` 2.42 |
+| 检索 | `ripgrep` 16（2.6.x 起官方镜像不再内置 rg，opencode 检索与自检都依赖它） |
 | 排查 | `jq` 1.8.2、`file`、`zip`/`unzip`、`less`、`procps`（GNU ps）、`bind-tools`（dig 等）、`htop`、`lsof` |
 | 高频小缺口（合计 ~3.4 MiB） | `sqlite` 3.53（可直接只读打开 `opencode.db`）、`openssl` 命令行、`pkgconf`（提供 `pkg-config`，编译原生模块常缺）、`patch`、`rsync`、`tree` |
 
@@ -106,18 +107,24 @@ docker run -d --name opencode \
 - **功能内容**：picker 里新增 "New folder" 输入操作（相对名在当前浏览目录建，`/`、`~`、盘符、UNC 视为绝对路径），
   服务端新增 `POST /api/experimental/fs/mkdir`（自动创建缺失父级，风格对齐 `fs.write`）；
   新建后直接进入该目录并预选 "Select folder"。
-- **补丁文件**：`patches/newfolder-v<X.Y.Z>.patch`，按上游版本命名——当前仅适配 **v2.4.4**
-  （16 个文件，其中 `packages/core/src/filesystem.ts` 的两处上游冲突已手工解决：保留上游 `write`
-  新签名 + `baseLayer` 新实现，mkdir 声明/实现插回原位置）。PR 原 diff 里的 4 个 `packages/client`
-  生成文件**不进补丁**（PR 时代生成的产物与本版生成器输出不一致），由 CI 打补丁后运行
-  `packages/client` 的 `bun run generate` 现算，并由 `check:generated` 门禁校验一致性。
-  上游 PR 只加了英文词条，补丁额外自补 `zh.ts`/`zht.ts` 简繁中文各 6 条（"新建文件夹"系列）。
+- **补丁文件**：`patches/newfolder-v<X.Y.Z>.patch`，按上游版本命名。**2.6.x 起补丁分两半**：
+  - **后端 TS**（6 文件）：`core/filesystem` + `protocol`（openapi + fs 组）+ `schema` + `server`（handler + 测试），
+    与 2.4/2.5 时代同源，换代时用 `git apply --3way` 三方合并前移（v2.6.4 实测零冲突）；
+  - **前端**（7 文件）：2.6.x WebUI 已被上游重写为 Rust/Rune（wasm），老 TSX picker 不复存在，前端在
+    `packages/desktop/features/projects/src/remote_picker/`（状态机 + 视图）+ `jobs.rs`（Mkdir 请求通道）+
+    `opencode-kit` 的 `servers/fs.rs`（HTTP 调用）+ `opencode-i18n` 三份 locale JSON 上**重新实现**，
+    端点/鉴权/location 语义与旧 TSX 版完全同构；换代时需人工移植（自动前移只适用于后端 TS 部分）。
+  - `packages/client` 生成文件（2.6.x 还连带 `packages/cli-rs` 的 Rust 绑定）**不进补丁**，由 CI 在
+    `bun install` 后 `bun run generate` 现算并经 `check:generated` 校验。
+  - 中文词条：2.6.x 前端词条在 `locales/official/{en,zh,zht}.json`（编译期只嵌 en，运行时按 locale
+    拉 `/i18n/<lang>.json`），补丁自补 `dialog.directory.newFolder*` 6 条 × 3 文件。
 - **构建路径**：workflow 勾选 `newfolder`（默认开）时：检出上游 tag → `git apply` 补丁（必须干净应用，
-  冲突即失败）→ `bun install` + models 快照 + client 生成 → 补丁测试（`core/server/app` 上游单测、
-  `protocol`/`client` 生成一致性校验、受影响 6 包 `typecheck`）→ 编译 `linux-x64 baseline-musl`
-  单目标 → 二进制放入 `docker/opencode.binary` → Dockerfile overlay 层覆盖官方二进制。构建完成后对
-  镜像做功能自检（容器内起 `opencode serve`，实际调用 `POST /api/experimental/fs/mkdir` 建带缺失父级
-  的目录 + 版本比对），不会静默产出"以为打了补丁"的镜像。
+  冲突即失败）→ `bun install` + models 快照 + client 生成 → 补丁测试（`core/server` 上游单测 +
+  `protocol`/`client` 生成一致性校验）→ **WebUI wasm 构建**（Rust wasm32 工具链，前端补丁在此全量编译
+  验证）→ 编译 `linux-x64 baseline-musl` 单目标（编译期内嵌 WebUI bundle）→ 二进制放入
+  `docker/opencode.binary` → Dockerfile overlay 层覆盖官方二进制。构建完成后对镜像做功能自检
+  （容器内起 `opencode serve`：实际调用 `POST /api/experimental/fs/mkdir` 建带缺失父级的目录、
+  WebUI wasm 含 newFolder 词条、`/i18n/zh.json` 含中文词条 + 版本比对），不会静默产出"以为打了补丁"的镜像。
 - **纯补全镜像**：取消勾选 `newfolder`（或本地直接 `docker build docker/`，占位空文件不触发覆盖）。
 
 ### 重新生成功能补丁（上游换代时）
@@ -125,11 +132,18 @@ docker run -d --name opencode \
 补丁按版本命名。**上游换代后缺本版补丁时 CI 会自动前移**：取现存最高版本补丁，在云端
 对新版 tag 做 `git apply --3way`（补丁 index 行自带旧版 blob 作合并基），生成新补丁并
 双验证（干净树 `apply --check` + 重放逐字节比对），测试门禁全绿后自动 commit 回 `patches/`。
-近几代上游都没动补丁覆盖的代码，这条路全程无人值守。v2.4.6 实装前做过演练：自动产物
-与人工版逐字节一致。**只有三方合并仍冲突时**（上游改到补丁覆盖的代码）CI 才报错叫停
-并列出冲突文件，此时按下面人工配方处理。本节配方以 newfolder 为例，`tls` 系列同理：
-缺 `tls-v<新版本>.patch` 时把旧版 tls 补丁三方合并到新 tag 再 `git diff` 导出即可
-（它改动小、无生成物牵连，冲突概率远低于 newfolder）。
+v2.4.6 实装前做过演练：自动产物与人工版逐字节一致。**只有三方合并仍冲突时**（上游改到
+补丁覆盖的代码）CI 才报错叫停并列出冲突文件，此时按下面人工配方处理。`tls` 系列同理：
+缺 `tls-v<新版本>.patch` 时把旧版 tls 补丁三方合并到新 tag 再 `git diff HEAD` 导出即可
+（它改动小、无生成物牵连，冲突概率远低于 newfolder；v2.6.4 移植时冲突仅 `process.ts` 一处）。
+
+**2.6.x 起的换代要点**（v2.6.4 移植实战总结，与 2.4/2.5 时代配方不同）：
+- 后端 TS 6 文件可走自动前移/三方合并；`git apply --3way` 会把文件放进**暂存区**，
+  提取补丁必须用 `git diff HEAD -- <files>`（用 `git diff` 会整块漏文件）；
+- **前端无法自动前移**：WebUI 是 Rust/Rune（wasm），按上文"补丁文件"一节在
+  `remote_picker/`、`jobs.rs`、`opencode-kit/servers/fs.rs`、i18n JSON 上人工重实现；
+  验证 = `cargo check -p opencode-feature-projects` 双 target（native + wasm32-unknown-unknown）全过；
+- 下面的编号配方是 2.4/2.5 TSX 时代的历史步骤，现仅作后端部分合并操作与双验证流程的参考骨架：
 
 1. 取上游 tag `vX.Y.Z`、PR head（`1fa9910e`）与 PR 分叉点（`2204311e`）三方对 `patches/pr66991.diff`
    涉及的文件逐个 `git merge-file`（ours=新版本, base=分叉点, theirs=PR head）。
@@ -176,7 +190,7 @@ docker run -d --name opencode \
 - **行为**：TLS 启用时监听日志、`/api/info` 返回的 URL、pair 配对链接、service 注册文件全部输出
   `https://` scheme；同端口明文 HTTP 请求被 TLS 层直接拒绝。Basic auth（用户名固定 `opencode`）
   机制不变，只是信道加密后凭据不再裸奔——两者建议一起用。
-- **实现**（`patches/tls-v<X.Y.Z>.patch`，6 个文件 +60 行）：`packages/server/src/process.ts` 的
+- **实现**（`patches/tls-v<X.Y.Z>.patch`，6 个文件）：`packages/server/src/process.ts` 的
   `bind()` 在有证书时改用 `node:https createSecureServer`；CLI 加 `serve --tls-cert/--tls-key`，
   env 兜底在 server-process 读取；URL scheme 三处联动。构建 Bun 1.4.4 的 node 兼容层实测
   `node:https` server 无坑：TLS GET、wss upgrade（PTY/WebSocket 依赖）、SSE 流式无缓冲三项全过。
@@ -192,10 +206,14 @@ docker run -d --name opencode \
   分别控制「新建文件夹」与「原生 HTTPS」两个功能补丁——上游换代后缺补丁时 workflow 会**自动前移
   生成**（见[重新生成功能补丁](#重新生成功能补丁上游换代时)，两个补丁系列各自独立前移、互不牵连），
   仅前移冲突时才需要人工补补丁。
-- **⚠️ 上游 2.6.0 起暂缓追版**：2.6.0 是「Goodbye Electron → Rune（Rust+wasm）」架构重写版，
-  老前端 `packages/app` 已整删——newfolder 补丁失去载体（前端部分无处落地），浏览器 WebUI 改为 Rust/wasm
-  产物、嵌进二进制需整条 Rust 工具链，TLS 补丁也需重新移植。功能补丁系列冻结在 v2.5.1；待上游新 UI
-  稳定（或 PR #66991 适配新架构）后再评估追版形态。对 2.6.x 触发 workflow 会在打补丁步骤如期报错，属设计内拦截。
+- **2.6.x 架构换代已跟进**（v2.6.4 起）：上游 2.6.0 是「Goodbye Electron → Rune（Rust+wasm）」架构
+  重写版，本仓库已完成适配——TLS 补丁三方合并前移（冲突仅 `server/src/process.ts` 一处，保留上游
+  keepAlive 行 + TLS 条件创建）；newfolder 后端 TS 三方合并（零冲突）+ 前端在 Rust/Rune 目录选择器
+  上重实现。workflow 新增 **WebUI wasm 构建**步骤（rustup + wasm32 target + wasm-bindgen-cli
+  按 `Cargo.lock` 锁版 + `web.ps1` → `OPENCODE_WEB_DIR` 内嵌进二进制）；单目标构建需磁盘瘦身
+  （bunfig 锁 linux/x64 + `cli/script/build.ts` 的全平台 `bun install` 通配收窄 linux/x64/musl）。
+  原 `typecheck` 门禁已移除（2.6.4 干净基线自带无关类型错误），真实验收=单测+生成校验+wasm 全量
+  编译+容器运行时实测四层。
 - 版本探测**不能用** `/releases/latest`（上游 latest 标记停在旧版且混有
   `process-daemon-*`/`vscode-*` 产品线），workflow 已改为「release 列表 → 过滤 `vX.Y.Z` → `sort -V` 取最大」。
 - 每日 `schedule` 当前**注释关闭**，恢复见 workflow 内注释。
