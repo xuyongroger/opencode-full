@@ -30,13 +30,14 @@ ENV TZ=Asia/Shanghai
 #   coreutils / grep / sed / findutils … → 覆盖 busybox applet，GNU grep -P、find -printf 等不再报错
 #   jq / file / zip / less / procps / bind-tools → 日常排查
 #   sqlite / openssl / pkgconf / patch / rsync / tree → 高频小缺口，合计约 3.4 MiB
+#   ripgrep → 2.6.x 起官方镜像不再内置 rg（2.5.1 还带），opencode 检索与下方自检都依赖它
 # hadolint ignore=DL3018
 RUN apk add --no-cache \
       git git-lfs openssh-client \
       bash curl wget tzdata \
       coreutils grep sed findutils diffutils gawk util-linux \
       jq file zip unzip less procps bind-tools htop lsof \
-      sqlite openssl pkgconf patch rsync tree \
+      sqlite openssl pkgconf patch rsync tree ripgrep \
     && rm -rf /var/cache/apk/*
 
 # hadolint ignore=DL3018

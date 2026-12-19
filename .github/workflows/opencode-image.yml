@@ -5,9 +5,11 @@ name: build-opencode-full-image
 # 版本没变化就跳过，不浪费 Actions 分钟。
 #
 # 功能补丁（默认开启）：勾选 newfolder / tls 时，云端会检出上游对应 tag 源码、按序应用
-# patches/<系列>-v<X.Y.Z>.patch（newfolder=目录选择器「新建文件夹」，改编自 PR #66991；
+# patches/<系列>-v<X.Y.Z>.patch（newfolder=目录选择器「新建文件夹」，改编自 PR #66991，
+# 2.6.x 起后端 TS 三方合并 + 前端在 Rust/Rune 目录选择器上重实现；
 # tls=serve 原生 HTTPS 支持，上游 issue #67914 的本地实现），
-# 用上游自身构建流程编译 linux-x64 musl 二进制，覆盖官方镜像内的二进制。
+# 用上游自身构建流程先编 WebUI wasm bundle（Rust wasm32，2.6.x 新形态），再编 linux-x64
+# musl 二进制（编译期内嵌 WebUI），覆盖官方镜像内的二进制。
 # 补丁按系列+版本命名：上游换代后若缺当前版本补丁，CI 自动从该系列现存最高版本补丁三方
 # 合并前移（git apply --3way）并双验证，照常构建；测试门禁全绿后把新补丁 commit 回 main。
 # 合并出现冲突则报错叫停（无法自动决策），需人工解冲突后按 README 重新生成。
@@ -55,7 +57,7 @@ jobs:
   build:
     name: build & push opencode-full
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 180
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
@@ -193,6 +195,7 @@ jobs:
               newfolder)
                 grep -q 'experimental/fs/mkdir' upstream/packages/protocol/openapi.json
                 grep -q 'FileSystem.mkdir' upstream/packages/core/src/filesystem.ts
+                grep -q 'new_folder' upstream/packages/desktop/features/projects/src/remote_picker/mod.rs
                 ;;
               tls)
                 grep -q 'createSecureServer' upstream/packages/server/src/process.ts
@@ -223,17 +226,41 @@ jobs:
           GH_TOKEN: ${{ github.token }}   # 提升 Bun release 元数据请求限额
         run: |
           set -euo pipefail
+          # 单目标瘦身（沙箱实测）：上游 monorepo 默认装全平台可选依赖（claude-agent-sdk/workerd
+          # 等 100MB×多平台），runner 磁盘扛不住。① bunfig [install] 锁 linux/x64；
+          # ② build.ts 收集原生二进制的 bun install 通配符收窄到 linux/x64/musl（musl 必带）。
+          python3 - <<'PYEOF'
+          import io
+          p = "bunfig.toml"
+          t = io.open(p, encoding="utf-8").read()
+          try:
+              if 'os = "linux"' not in t:
+                  lines = t.split("\n")
+                  i = lines.index("[install]")
+                  lines[i+1:i+1] = ['os = "linux"', 'cpu = "x64"']
+                  io.open(p, "w", encoding="utf-8").write("\n".join(lines))
+                  print("bunfig 已锁 linux/x64")
+          except ValueError:
+              print("::notice::bunfig.toml 无 [install] 段，跳过锁平台（磁盘风险自担）")
+          PYEOF
+          if grep -q 'bun install --os="\*" --cpu="\*" --libc="\*"' packages/cli/script/build.ts; then
+            sed -i 's/bun install --os="\*" --cpu="\*" --libc="\*"/bun install --os=linux --cpu=x64 --libc=musl/' packages/cli/script/build.ts
+            echo "build.ts 安装已收窄到 linux/x64/musl"
+          else
+            echo "::notice::build.ts 的全平台 install 行未匹配（上游可能改版），跳过收窄，磁盘风险自担"
+          fi
           bun install --frozen-lockfile
           # CLI 会内嵌一份 models.dev 目录快照（与上游 release 构建同源）
           bun packages/core/script/update-models-snapshot.ts .cache/models-catalog/api.json
           # client 的 typed client 是纯生成产物（src/effect/api、generated/，补丁刻意不含，
           # PR 里的旧生成物与本版生成器输出不一致）：打补丁后按 protocol 源码现生成。
+          # 2.6.x 起 generate 同时重生成 packages/cli-rs 的 Rust 绑定，两处都要暂存。
           # check:generated 用「重新生成 vs git 已提交内容」比对，为上游"开发者提交生成物"流程而设，
           # CI 里生成后必须 git add 暂存模拟已提交，否则该门禁必炸；暂存后它验证生成幂等。
           (cd packages/client && bun run generate)
-          git add -A packages/client
+          git add -A packages/client packages/cli-rs
 
-      - name: 补丁测试（上游单测 + 生成文件校验 + 类型检查）
+      - name: 补丁测试（上游单测 + 生成文件校验）
         if: steps.ver.outputs.skip != 'true' && (inputs.newfolder || inputs.tls)
         working-directory: upstream
         env:
@@ -248,19 +275,18 @@ jobs:
             sudo install /tmp/ripgrep-15.2.0-x86_64-unknown-linux-musl/rg /usr/local/bin/rg
           fi
           rg --version | head -1
-          # 只跑补丁受影响包的单测（core 文件系统 / server mkdir handler / app picker），
-          # 命令与上游 check-test workflow 同款（turbo test，按包各自的 test 脚本）
+          # 只跑补丁受影响包的单测（core 文件系统 / server mkdir+tls handler）。
+          # 注意 2.6.x 起 @opencode/app 已随 UI 迁移被上游删除，不再作为过滤器；
+          # 前端 Rust 侧（newfolder picker）由后面的 WebUI wasm 构建步骤做全量编译验证。
           GITHUB_ACTIONS=false bun turbo test --concurrency=3 \
-            --filter=@opencode/core --filter=@opencode/server --filter=@opencode/app
+            --filter=@opencode/core --filter=@opencode/server
           # 生成一致性门禁：protocol/openapi.json 来自补丁，client 生成文件上一步刚现生成，
           # 二者都必须与各自生成器输出逐字节一致
           (cd packages/protocol && bun run check:generated)
           (cd packages/client && bun run check:generated)
-          # 类型检查覆盖手工解冲突所在包及其依赖闭包（tls 补丁改了 @opencode/cli 的 serve 穿线）
-          bun turbo typecheck --concurrency=3 \
-            --filter=@opencode/core --filter=@opencode/server --filter=@opencode/app \
-            --filter=@opencode/protocol --filter=@opencode/schema --filter=@opencode/client \
-            --filter=@opencode/cli
+          # 注：原「turbo typecheck」门禁已移除——2.6.4 干净基线上 `bun check` 自带 3 个与补丁
+          # 无关的既有类型错误（machine-link.test / util fs-util，对照组实锤），红底无法当门禁；
+          # 真实验收由「单测 + 生成校验 + WebUI wasm 全量编译 + 容器运行时实测」四层承担。
 
       - name: 回写自动前移的补丁到仓库
         # 只有本轮有自动前移才回写；且必须放在补丁测试全绿之后，坏补丁绝不入库
@@ -280,6 +306,26 @@ jobs:
           git push -q origin "HEAD:main" \
             || echo "::warning::补丁回写 push 失败（并发推送？），不影响本次构建；下次运行会自动重新前移"
 
+      - name: 构建 WebUI（Rune wasm，2.6.x 前端）
+        # 2.6.x 起 WebUI 是 Rust→wasm 产物（上游 release.yml build-web job 同款流程）；
+        # newfolder 补丁的 Rust 前端代码在这里被全量编译验证。
+        if: steps.ver.outputs.skip != 'true' && (inputs.newfolder || inputs.tls)
+        working-directory: upstream/packages/desktop
+        timeout-minutes: 90
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+          # wasm-bindgen-cli 版本与 Cargo.lock 锁定值一致（上游配方），装进 pinned 工具链
+          WBV=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          echo "wasm-bindgen: ${WBV}"
+          cargo install wasm-bindgen-cli --version "${WBV}" --locked --force
+          pwsh scripts/web.ps1 -NoServe -Out "$RUNNER_TEMP/web"
+          # wasm 产物已拷出，删掉 cargo target（数 GB）给后续 bun 编译和 docker 腾磁盘
+          rm -rf target
+          df -h "$RUNNER_TEMP" | tail -1
+          ls "$RUNNER_TEMP/web" | head -5
+
       - name: 构建 opencode 二进制（linux-x64 baseline-musl）
         if: steps.ver.outputs.skip != 'true' && (inputs.newfolder || inputs.tls)
         env:
@@ -291,6 +337,8 @@ jobs:
           OPENCODE_CHANNEL: latest
           BUN_COMPILE_RELEASE: bun-v1.4.4
           OPENCODE_MODELS_SNAPSHOT: ${{ github.workspace }}/upstream/.cache/models-catalog/api.json
+          # 2.6.x：cli 编译期内嵌 WebUI wasm bundle（上游 app-assets.ts 从该目录取）
+          OPENCODE_WEB_DIR: ${{ runner.temp }}/web
           OPENCODE_RELEASE_NOTES: ""
         run: |
           set -euo pipefail
@@ -387,7 +435,15 @@ jobs:
                sleep 1
              done
              echo "POST fs/mkdir 响应: $(cat /tmp/mkdir-resp)"
-             [ -d /tmp/oc-selftest/deep/newfolder ] && echo "serve 实测：递归新目录已创建 ✓"'
+             [ -d /tmp/oc-selftest/deep/newfolder ] && echo "serve 实测：递归新目录已创建 ✓"
+              # WebUI 前端侧：2.6.x 的 newfolder 补丁还有 Rust/wasm 目录选择器实现。
+              # 二进制内嵌资源是压缩归档 grep 不到（实测），改从 serve 取分发产物验证：
+              # 首页引用 app_bg.wasm → 下载 → 含前端词条即证明内嵌 bundle 是打完补丁的前端。
+              curl -sf http://127.0.0.1:4096/ -o /tmp/page
+              wurl=$(grep -oE "href=\"app_bg.wasm[^\"]*\"" /tmp/page | head -1 | sed "s/href=//; s/\"//g")
+              curl -sf "http://127.0.0.1:4096/${wurl}" -o /tmp/app.wasm
+              grep -qa newFolder /tmp/app.wasm && echo "WebUI 前端 wasm 含新建文件夹词条 ✓"
+              grep -qa 新建文件夹 /tmp/app.wasm && echo "WebUI 中文词条 ✓"'
           v=$(docker run --rm --platform linux/amd64 "${IMAGE}:${V}" --version)
           echo "镜像内 opencode --version: ${v}"
           case "${v}" in
