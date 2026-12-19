@@ -443,7 +443,9 @@ jobs:
               wurl=$(grep -oE "href=\"app_bg.wasm[^\"]*\"" /tmp/page | head -1 | sed "s/href=//; s/\"//g")
               curl -sf "http://127.0.0.1:4096/${wurl}" -o /tmp/app.wasm
               grep -qa newFolder /tmp/app.wasm && echo "WebUI 前端 wasm 含新建文件夹词条 ✓"
-              grep -qa 新建文件夹 /tmp/app.wasm && echo "WebUI 中文词条 ✓"'
+              # 中文词条不在 wasm（build.rs 只内嵌 en.json），运行时按需加载 /i18n/<locale>.json
+              curl -sf http://127.0.0.1:4096/i18n/zh.json -o /tmp/zh.json
+              grep -q 新建文件夹 /tmp/zh.json && echo "WebUI 中文词条（i18n/zh.json）✓"'
           v=$(docker run --rm --platform linux/amd64 "${IMAGE}:${V}" --version)
           echo "镜像内 opencode --version: ${v}"
           case "${v}" in
