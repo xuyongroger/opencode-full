@@ -38,6 +38,8 @@
 
 ## 结论
 
+- [2026-12-19] 结论 | **沙箱不在生产链**：正式编译始终在 GitHub Actions 云端（含缺补丁自动前移+全部门禁+推 ghcr），日常追版只需 Actions 触发（网页 Run workflow 或本地用 /secrets/github token 调 API），本地/沙箱均非必需。沙箱仅用于换代级补丁人工移植的开发区；该场景复现路径=本地补装 rustup+wasm32+wasm-bindgen 工具链（bun 已在 /opt/tools）或另申同类沙箱，方法论全在 main 的 README「重新生成功能补丁」+ MEMORY 结论区。
+
 - [2026-12-19] 结论 | **沙箱最终镜像（opencode-full:2.6.4-test）全功能实测 6/6 绿**：overlay 构建（官方 2.6.4 基座+全补丁二进制 269MB+全 apk 层）Dockerfile 门禁全过；运行实测=版本 v2.6.4 / rg16 / node26.15 / py3.14 / g++15.2 / TZ=CST / 浏览器+中文字体 ✓，mkdir API 建目录+相对路径 400 ✓，TLS 单监听 https+同端口明文拒绝+env 兜底 ✓，WebUI wasm 含 newFolder 且 `/i18n/zh.json` 含中文词条 ✓，中文页面截图 6191B 非空白 ✓，C++17/venv pip/npm ping ✓。**容器内 `opencode --version` 输出改为 "opencode v2.6.4"（带前缀，2.5.x 是裸版本号）**——workflow 版本门禁是后缀匹配 `*"${V}"` 兼容，脚本断言别用全等。serve 鉴权坑：fs/mkdir 同样必须带 `-u opencode:<pass>`，漏了静默 401。
 
 - [2026-12-19] 结论 | **tls-v2.6.4 补丁完成并全门禁绿**（沙箱 patches/tls-v2.6.4.patch，209 行）：三方合并仅 process.ts 一处冲突（上游加了 keepAliveTimeout/headersTimeout 两行，解法=tls 条件创建+keepAlive 全保留）；server 测试 136 pass/0 fail；重编二进制在 alpine 容器实测 https serve / 同端口明文 http 被拒 / webui 页面分发 / OPENCODE_TLS_CERT env 兜底全过。**2.6.4 门禁注意**：官方镜像无 curl（门禁要在 alpine+curl 容器跑）；二进制新增 libstdc++ 依赖（裸 alpine 要 apk add libgcc libstdc++，官方镜像已带）；`bun run typecheck`（bun check）在干净 2.6.4 基线自带 3 个既有错误（machine-link.test/fs-util），不能当验收门禁，真验收=测试+运行时实测。
