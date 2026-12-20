@@ -20,6 +20,7 @@
 - [2026-12-19] 决策 | **2.6.4 升级战在 InstaBox 沙箱内开发**（用户拍板，解锁 2026-12-17 "停 2.5.1" 冻结）：沙箱=agent-server 模板机（Debian13/4C8G/docker 可用，已装 pwsh7/rust1.99.1/wasm32/wasm-bindgen0.2.129/tmux）；布局 `/data/workspace/{opencode-full(feat/2.6.4 分支，main 冻结 2.5.1 线),opencode-2.6.4(上游 tag 浅克隆),web-out}`；GitHub 凭证走沙箱内 git credential store + GH_TOKEN 环境变量（用户拍板，文件 ~/.git-credentials / ~/.instabox-secrets）；构建链与官方 release.yml 同参（web.ps1 → OPENCODE_WEB_DIR → bun build BUN_COMPILE_RELEASE=bun-v1.4.4）；**最终交付仍 linux/amd64 单架构**：沙箱验证全绿 → workflow 云构建推 ghcr → 本地 pull；沙箱内用最终镜像做全功能实测（用户点名要求）。
 
 ## 环境坑
+- [2026-12-20] 环境坑 | Rune WebUI 服务器设置页出现"同一 URL 两条"（锁图标裸 URL 行=当前页隐式连接，不可编辑/删除，只有退出登录；另一条为旧保存记录）：系 TLS 改造/升级期留下的脏连接状态。**修法=当前连接那条点"退出登录"再重新输密码登录**，自动合并为一条健康记录（实测验过）。
 - [2026-12-19] 环境坑 | `git apply --3way` 干净应用也会把文件放进**暂存区**（状态 `M `）；此后用 `git diff`（仅未暂存）提取补丁会整块漏文件（本次 newfolder 13 文件只提到 7 个）。从工作树整体提补丁一律用 `git diff HEAD -- <files>`，并用「文件数」核对预期。
 - [2026-12-19] 环境坑 | **grep 验证前端字符串三连坑**：① bun 单文件内嵌的 wasm/前端是压缩归档，直接 `grep binary` 必假阴性；正确门禁=起 serve → 从首页取 `app_bg.wasm?v=` 相对 URL（注意带查询串）→ 下载 → grep。② busybox grep 对 31MB 单行二进制会静默搜不到（GNU grep 正常）——容器内验证要么装 GNU grep（我们镜像自带），要么 sha256 比对（沙箱实证 serve 分发 wasm 与 web-out 逐字节一致）。③ 2.6.x Rune i18n：**wasm 只内嵌编译期 en.json**，中文词条不在 wasm 里，运行时按需加载 `GET /i18n/zh.json`（分发端点实测 200）——前端中文门禁必须验 i18n/zh.json 而不是 wasm。
 - [2026-12-19] 环境坑 | **2.6.4 官方基础镜像瘦到 17 包（alpine 3.25）**：连 ripgrep 都移除了（2.5.1 还带 rg），Dockerfile 自检门禁用 rg 前必须自己 `apk add ripgrep`（已在 2.6.4 基础镜像上实测四层 apk 组件全过：含 chromium-headless-shell 159 / font-wqy-zenhei / rg 16）。官方镜像连 curl 都没有，功能门禁要在有 curl 的容器层跑。
