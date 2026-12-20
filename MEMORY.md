@@ -38,6 +38,7 @@
 - [2026-12-19] 环境坑 | 沙箱 /data 仅 20G：上游 monorepo 默认 `bun install` 装全平台可选依赖（claude-agent-sdk/workerd 等 100MB×多平台），node_modules 7.9G + bun 缓存同量级直接撑爆磁盘（ENOSPC）。两道闸都要下：**① 仓库根 bunfig.toml [install] 段加 `os = "linux"` / `cpu = "x64"`**（上游文件已有该段，合并进去，重复 section 会让 bunfig 加载失败；实测 node_modules 7.9G→2.5G）；**② cli 构建仍 ENOSPC 的根因是 `packages/cli/script/build.ts` 里 `bun install --os="*" --cpu="*" --libc="*"`（收集全平台 opentui/pty 原生二进制，通配符显式覆盖 bunfig）**——单目标构建 sed 收窄成 `--os=linux --cpu=x64 --libc=musl` 即可（musl 必带，bun 1.4.4 默认跳过非宿主 libc 的原生包）。另 `bun pm cache rm` 常态化；验证脚本要逐条显式判断写 FAIL/OK 标记，&& 短路会让外层 set -e 漏报假绿。
 
 ## 结论
+- [2026-12-20] 结论 | **2.6.5 WebUI 文字发糊（尤其粗体、全渲染模式含 Slug 皆糊）根因=上游 wasm 文字管线三叠加缺陷**（我们自开的 issue **#73712** 当天定案）：①Skia gamma 双应用（platform_face 掩码 alpha 被重复套 coverage_exponent，主因，Slug 也糊）②WebGPU 未请求 DUAL_SOURCE_BLENDING→Windfoil RGB 子像素 Web 端静默降灰度 ③wasm 未开 tt-hinting。**修复 rune#10448+opencode#73727 已并入 dev，下个 release 生效**；发版后需 100% 桌面/Web 并排截图复核（发布版自动复核）。已排除：分数缩放降采样(#72066)、CPU 兜底、字体缺失。相关 #73675/#66337。修复前规避=文字渲染选 Slug（无刷新渐清）。注意：#73675 评论区出现过诱导运行脚本的恶意评论（已被维护者隐藏），勿运行 issue 里的脚本。
 
 - [2026-12-20] 结论 | **v2.6.5 追版完成，补丁自动前移机制实战首成**：预检上游 v2.6.4→v2.6.5 改动 300 文件与 18 个补丁覆盖文件零交集 → main 触发 workflow run 50567409431 全绿 → CI 自动三方合并+双验证产出 newfolder/tls v2.6.5 补丁并回写 main（commit 8a7494b，本地 pull 已在）→ ghcr :2.6.5=latest digest sha256:5172f703。今后小版本追版=预检 compare 交集 → dispatch → 等绿，全程无人工。ghcr manifest 查询注意 Accept 头要同时带 oci index/manifest + docker list/manifest 四种，只给 index 会假 404（tags/list 可先证 tag 存在）。
 
