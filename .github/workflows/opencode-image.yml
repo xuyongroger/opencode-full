@@ -312,6 +312,12 @@ jobs:
         if: steps.ver.outputs.skip != 'true' && (inputs.newfolder || inputs.tls)
         working-directory: upstream/packages/desktop
         timeout-minutes: 90
+        # web.ps1 会把 OPENCODE_CHANNEL 映射进 wasm 的品牌常量（latest→stable→"OpenCode"；
+        # 缺省→dev→"OpenCode Dev"，浏览器标签标题即变）。官方 release.yml 全局 env 有这两个
+        # 变量，我们必须在 web 构建步骤显式传，否则产物是 Dev 品牌。
+        env:
+          OPENCODE_VERSION: ${{ steps.ver.outputs.version }}
+          OPENCODE_CHANNEL: latest
         run: |
           set -euo pipefail
           rustup toolchain install
@@ -321,6 +327,15 @@ jobs:
           echo "wasm-bindgen: ${WBV}"
           cargo install wasm-bindgen-cli --version "${WBV}" --locked --force
           pwsh scripts/web.ps1 -NoServe -Out "$RUNNER_TEMP/web"
+          # 品牌门禁：stable channel 的 wasm 不得含 dev 品牌串（防 OPENCODE_CHANNEL 透传再丢失）
+          if find "$RUNNER_TEMP/web" -name '*.wasm' -exec grep -qa "OpenCode Dev" {} +; then
+            echo "::error::wasm 含 dev 品牌串 OpenCode Dev，检查 OPENCODE_CHANNEL 是否透传"; exit 1
+          fi
+          # 版本门禁：wasm 内必须内嵌本次构建版本号（About 页数据源，防 OPENCODE_VERSION 透传丢失）
+          if ! find "$RUNNER_TEMP/web" -name '*.wasm' -exec grep -qa "${OPENCODE_VERSION}" {} +; then
+            echo "::error::wasm 未找到版本串 ${OPENCODE_VERSION}，检查 OPENCODE_VERSION 是否透传"; exit 1
+          fi
+          echo BRAND_STABLE_OK
           # wasm 产物已拷出，删掉 cargo target（数 GB）给后续 bun 编译和 docker 腾磁盘
           rm -rf target
           df -h "$RUNNER_TEMP" | tail -1
