@@ -171,9 +171,14 @@ v2.4.6 实装前做过演练：自动产物与人工版逐字节一致。**只�
   # 方式一：flag（cert/key 两个必须成对）
   opencode serve --hostname 0.0.0.0 --port 4096 --tls-cert /certs/cert.pem --tls-key /certs/key.pem
 
-  # 方式二：环境变量兜底（flag 优先）
+  # 方式二：环境变量兜底（flag 优先，仅前台 serve 生效）
   OPENCODE_TLS_CERT=/certs/cert.pem OPENCODE_TLS_KEY=/certs/key.pem opencode serve
   ```
+
+  > 注：env 兜底**只对普通前台 `serve` 生效**；`opencode serve --service`/`--stdio` 这类内部辅助进程
+  > （CLI `debug config`/`run` 走的托管服务通道）恒为明文 HTTP——CLI 客户端不信任自签证书，
+  > 若托管服务也走 TLS 会导致 CLI 连不上、反复重拉撞端口（`Managed service port ... already in use`）。
+  > 显式 `--tls-cert/--tls-key` 不受此限，传给谁就谁生效。
 
   Docker 里挂自己的证书：
 
