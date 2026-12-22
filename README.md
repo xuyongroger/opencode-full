@@ -1,6 +1,6 @@
 # opencode-full
 
-对官方 `ghcr.io/anomalyco/opencode` 镜像的补全封装：**同一个 opencode 二进制**（当前 v2.6.6），
+对官方 `ghcr.io/anomalyco/opencode` 镜像的补全封装：**同一个 opencode 二进制**（当前 v2.6.7），
 但补齐了它运行所需的工具链，让 snapshot(undo/redo)、git 集成、`npm`/`npx` 类 MCP、Python、
 编译 C/C++ 等能力在容器里真正可用。
 
@@ -8,8 +8,8 @@
 
 | 项 | 值 |
 | --- | --- |
-| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.6.6` / `:latest`（同一镜像，含「新建文件夹」+ 原生 HTTPS 功能补丁 + 无头浏览器 + 中文字体） |
-| digest | `sha256:ed20367b…`（run 50602636421：newfolder+tls **双系列补丁 CI 自动前移实战首成**（2.6.5→2.6.6），`:latest` 已随迁） |
+| 镜像地址 | `ghcr.io/xuyongroger/opencode-full:2.6.7` / `:latest`（同一镜像，含「新建文件夹」+ 原生 HTTPS 功能补丁 + 无头浏览器 + 中文字体） |
+| digest | `sha256:39f3a907…`（run 51053664974：上游 2.6.7 重构 remote_picker 为 `RemotePickerOps` trait，newfolder 补丁人工解冲突 + 沙箱 wasm32 编译验证；tls 系列 CI 自动前移第三次实战成功），`:latest` 已随迁） |
 | 基础镜像 | `ghcr.io/anomalyco/opencode:<上游版本>`，继承其 `ENTRYPOINT ["opencode"]` |
 | 包可见性 | public，无需 `docker login` 即可拉取 |
 | 构建 | 手动触发 workflow（版本留空=跟随上游最新正式版；schedule 已注释，未开每日自动） |
