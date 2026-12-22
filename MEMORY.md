@@ -57,8 +57,6 @@
 
 ## 待办
 
-- [2026-12-22] 待办 | 沙箱三通道均连不上（sshd 无响应，疑重启中），本次 2.6.7 任务临时物未清：下次连上沙箱后执行 `rm -rf /data/workspace/opencode-2.6.7 /tmp/fix267.* /tmp/nf.patch /tmp/tls.patch /tmp/cargocheck.log` 并 `df -h /data` 复核。
-
 ## 用户偏好
 
 - [2026-12-16] 用户偏好 | TLS 部署定版：opencode serve **单监听纯 https**（内网 `https://192.168.0.5:4096` + 外网 `https://9999.x3322.net:4096`；网络链路=花生壳**仅做免费动态域名解析**，用户有动态公网 IP，家庭路由器端口转发直连 4096，全程无代理/反代/隧道层），`--tls-cert/--tls-key` 即可。
