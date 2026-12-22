@@ -384,16 +384,51 @@ index 30739b4c..527c7ee2 100644
  pub(crate) fn clear_input(host: &mut dyn ProjectsHost, tx: &mut Tx) {
      let Some(o) = host.remote_picker_mut().open_mut() else { return };
 diff --git a/packages/desktop/features/projects/src/remote_picker/view.rs b/packages/desktop/features/projects/src/remote_picker/view.rs
-index f2f03938..6739ce77 100644
+index f2f03938..b3aa5807 100644
 --- a/packages/desktop/features/projects/src/remote_picker/view.rs
 +++ b/packages/desktop/features/projects/src/remote_picker/view.rs
-@@ -205,9 +205,41 @@ fn view_inner(host: &dyn ProjectsHost, p: &Pal, ops: &dyn RemotePickerOps) -> Ve
+@@ -53,6 +53,10 @@ trait RemotePickerOps {
+     fn browser(&self, o: &Open, p: &Pal) -> El;
+     fn wire_modal(&self, el: El) -> El;
+     fn window(&self, zoom: f32) -> [f32; 2];
++    fn wire_nf_open(&self, btn: Button) -> Button;
++    fn wire_nf_submit(&self, btn: Button) -> Button;
++    fn wire_nf_cancel(&self, btn: Button) -> Button;
++    fn wire_nf_input(&self, input: TextInput) -> TextInput;
+ }
+ 
+ const _: Option<&dyn RemotePickerOps> = None;
+@@ -102,6 +106,24 @@ impl<H: ProjectsHost + 'static> RemotePickerOps for HostPicker<'_, H> {
+         browser::<H>(o, p)
+     }
+ 
++    fn wire_nf_open(&self, btn: Button) -> Button {
++        btn.on_press(|s: &mut H, tx: &mut Tx| super::new_folder_open(s, tx))
++    }
++
++    fn wire_nf_submit(&self, btn: Button) -> Button {
++        btn.on_press(|s: &mut H, tx: &mut Tx| super::new_folder_submit(s, tx))
++    }
++
++    fn wire_nf_cancel(&self, btn: Button) -> Button {
++        btn.on_press(|s: &mut H, tx: &mut Tx| super::new_folder_close(s, tx))
++    }
++
++    fn wire_nf_input(&self, input: TextInput) -> TextInput {
++        input
++            .on_edit_opt(|s: &mut H| super::new_folder_edit(s))
++            .on_key(|s: &mut H, ev, tx| super::new_folder_key(s, ev, tx))
++    }
++
+     fn wire_modal(&self, el: El) -> El {
+         el.modal_tx(true, |s: &mut H, tx: &mut Tx| super::dismiss(s, tx))
+     }
+@@ -205,9 +227,40 @@ fn view_inner(host: &dyn ProjectsHost, p: &Pal, ops: &dyn RemotePickerOps) -> Ve
              let crumb = ops.wire_nav_btn(button(label, ButtonVariant::Ghost).help(path.clone()), path);
              nav = nav.child(crumb.build(k).focus_default(p));
          }
 -        body = body.child(nav);
-+        let nf = button(t!("dialog.directory.newFolder"), ButtonVariant::GhostMuted)
-+            .on_press(|s: &mut H, tx: &mut Tx| super::new_folder_open(s, tx));
++        let nf = ops.wire_nf_open(button(t!("dialog.directory.newFolder"), ButtonVariant::GhostMuted));
 +        let nf = nf.build(k).key("directory-picker-new-folder-button").focus_default(p);
 +        body = body.child(row().key("directory-picker-crumbs").w_full().gap(8.0).center_y().child(nav.grow(1.0)).child(nf));
      }
@@ -405,22 +440,22 @@ index f2f03938..6739ce77 100644
 +            .label(nf_ph.clone())
 +            .width(None)
 +            .spellcheck(false)
-+            .selection_style(p.field_selection)
-+            .on_edit_opt(|s: &mut H| super::new_folder_edit(s))
-+            .on_key(|s: &mut H, ev, tx| super::new_folder_key(s, ev, tx))
++            .selection_style(p.field_selection);
++        let nf_input = ops.wire_nf_input(nf_input)
 +            .build(k)
 +            .key("directory-picker-new-folder-input")
 +            .grow(1.0)
 +            .shrink()
 +            .min_w(0.0);
 +        let create_label = if o.new_folder.busy { t!("dialog.directory.newFolder.creating") } else { t!("dialog.directory.newFolder.create") };
-+        let create = button(create_label, ButtonVariant::Contrast)
-+            .disabled(o.new_folder.busy || o.new_folder.name.text.trim().is_empty())
-+            .on_press(|s: &mut H, tx: &mut Tx| super::new_folder_submit(s, tx));
++        let create = ops.wire_nf_submit(
++            button(create_label, ButtonVariant::Contrast)
++                .disabled(o.new_folder.busy || o.new_folder.name.text.trim().is_empty()),
++        );
 +        let create = create.build(k).key("directory-picker-new-folder-create").focus_default(p);
-+        let nf_cancel = button(t!("common.cancel"), ButtonVariant::Neutral)
-+            .disabled(o.new_folder.busy)
-+            .on_press(|s: &mut H, tx: &mut Tx| super::new_folder_close(s, tx));
++        let nf_cancel = ops.wire_nf_cancel(
++            button(t!("common.cancel"), ButtonVariant::Neutral).disabled(o.new_folder.busy),
++        );
 +        let nf_cancel = nf_cancel.build(k).key("directory-picker-new-folder-cancel").focus_default(p);
 +        body = body.child(row().key("directory-picker-new-folder").w_full().gap(8.0).center_y().child(nf_input).child(create).child(nf_cancel));
 +        if let Some(err) = &o.new_folder.error {
